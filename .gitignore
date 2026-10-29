@@ -1,0 +1,10 @@
+build/
+.pixi/
+pixi.lock
+check_report.txt
+compile_commands.json
+.DS_Store
+.vscode/
+.idea/
+*.user
+xcuserdata/
