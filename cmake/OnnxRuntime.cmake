@@ -9,9 +9,9 @@
 set(RM_ORT_VERSION 1.31.0)
 
 if(WIN32)
-    set(_rm_home "$ENV{USERPROFILE}")
+    file(TO_CMAKE_PATH "$ENV{USERPROFILE}" _rm_home)   # forward slashes: the path ends up in a C++ string literal
 else()
-    set(_rm_home "$ENV{HOME}")
+    file(TO_CMAKE_PATH "$ENV{HOME}" _rm_home)
 endif()
 set(RM_DEPS_DIR "${_rm_home}/.cache/autoroommatch" CACHE PATH "Download cache for pinned dependencies")
 

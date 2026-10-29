@@ -1,5 +1,5 @@
 // Conditioning parity with the Python reference (plan test B): scipy's resample_poly, ir_onset_v1 (onset,
-// window, reference), cliff_edge_v1, speech_windows_v1 and detect_v1.
+// window, reference), cliff_edge_v1, speech_windows_v1 and detect_v2.
 // Golden data: tests/golden/conditioning/ (FDN2FDN scripts/plugin/make_golden_conditioning.py).
 #include "helpers.hpp"
 
@@ -215,7 +215,7 @@ TEST_CASE ("conditioning B: speech_windows_v1 picks the same windows")
     }
 }
 
-TEST_CASE ("conditioning B: detect_v1 measures and decides as the reference, on every golden file")
+TEST_CASE ("conditioning B: detect_v2 measures and decides as the reference, on every golden file")
 {
     int right = 0, total = 0;
     for (const auto& item : items ("detect"))
@@ -224,7 +224,9 @@ TEST_CASE ("conditioning B: detect_v1 measures and decides as the reference, on 
         CAPTURE (name);
         const auto& want = item.at ("detect");
         const auto d = cond::detect (cond::monoAt48k (input (item), channel (item)));
-        const std::string kind = d.kind == cond::Kind::impulseResponse ? "impulse_response" : "recording";
+        const std::string kind = d.kind == cond::Kind::impulseResponse ? "impulse_response"
+                                 : d.kind == cond::Kind::recording     ? "recording"
+                                                                       : "silent";
         CHECK (d.peakSeconds == want.at ("peak_s").get<double>());
         CHECK (d.riseDb == doctest::Approx (want.at ("rise_db").get<double>()).epsilon (1e-9));
         CHECK (kind == want.at ("kind").get<std::string>());
@@ -233,10 +235,6 @@ TEST_CASE ("conditioning B: detect_v1 measures and decides as the reference, on 
         MESSAGE ("detect " << name << ": " << kind << " (peak " << d.peakSeconds << " s, rise " << d.riseDb
                            << " dB), truth " << item.at ("truth").get<std::string>());
     }
-    MESSAGE ("detect_v1: " << right << " of " << total << " golden files right");
-    // The plan asks for 100 % here, but detect_v1 as specified reads panel rooms r05 and r08 as recordings:
-    // after the peak their envelopes climb 29.6 and 129 dB above the running minimum (background noise in
-    // r05's tail; runs of exact zeros in r08's gated tail). The C++ matches the reference above either way;
-    // the rule itself awaits a decision (FDN2FDN scripts/plugin/tune_detector.py), so this only warns.
-    WARN (right == total);
+    MESSAGE ("detect_v2: " << right << " of " << total << " golden files right");
+    CHECK (right == total);   // the plan's 100 % on the demo material
 }
