@@ -30,7 +30,7 @@ inline constexpr int kOutputTaps = 139264;
     so the direct-to-reverb balance holds as the width rises.
 
     Parameter changes glide: gains, decays, tone and diffusion with a one-pole of about 20 ms; Size with a bounded
-    slew, reading the delay lines with 4-point Lagrange interpolation while it moves and settling on the rounded
+    slew, reading the delay lines with 6-point Lagrange interpolation while it moves and settling on the rounded
     delays (or a first-order Thiran allpass per line when Options::roundDelays is off). The FIRs (direct EQ and
     damping, early reflections, output EQ and band limit) are designed off the audio thread and cross-faded by
     the convolvers. Pre-delay changes cross-fade between the old and new delays.
