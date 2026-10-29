@@ -12,14 +12,19 @@
 
 namespace roommatch::fdnb
 {
-/** Taps of the output EQ x band-limit FIR on the real-time path: the model's 192000-tap minimum-phase design
-    truncated to its first kOutputTaps taps, where the dropped energy is below -90 dB for every engine golden case
-    and for +-12 dB alternating EQs at band edges from 1 to 23 kHz ("output FIR truncation" test in
-    tests/test_rt_processor.cpp). Measured on 29 Oct 2026: the golden cases need at most 47488 taps (the network's
-    predictions 28160 and 41216); the alternating EQs need 98048 to 136832, the longest with the band limit at its
-    lowest edge, 1 kHz. 2^17 + 2^13 = 139264 taps (2.9 s) is the next multiple of 4096 above that worst case, where
-    the worst design drops -91.0 dB. */
+/** The longest output EQ x band-limit FIR on the real-time path: every design keeps less than -90 dB of its energy
+    past it, for every engine golden case and for +-12 dB alternating EQs at band edges from 1 to 23 kHz ("output FIR
+    truncation" test in tests/test_rt_processor.cpp). Measured on 29 Oct 2026: the golden cases need at most 47488
+    taps (the network's predictions 28160 and 41216); the alternating EQs need 98048 to 136832, the longest with the
+    band limit at its lowest edge, 1 kHz. 2^17 + 2^13 = 139264 taps (2.9 s) is the next multiple of 4096 above that
+    worst case, where the worst design drops -91.0 dB. */
 inline constexpr int kOutputTaps = 139264;
+
+/** The output EQ x band-limit FIR as the real-time path runs it: the model's 192000-tap minimum-phase design cut
+    where what it drops is below -90 dB of its energy, rounded up to the convolvers' 128-tap partitions, at most
+    kOutputTaps. The convolver's cost follows the length, and a network's match needs about a third of the worst
+    case: at a fixed kOutputTaps the slowest 64-sample callback took 35.5 % of its budget at width 1 (Xeon 8268). */
+std::vector<double> realtimeOutputFir (const Params&);
 
 /** The reverb streaming at 48 kHz: mono in, stereo out, sample by sample.
 
