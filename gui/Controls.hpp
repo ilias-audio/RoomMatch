@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -19,11 +20,18 @@ public:
         at `origin` (its off end). */
     void setKnob (const juce::String& id, float position, const juce::String& valueText, float match = -1.0f,
                   float origin = 0.0f);
+    /** As setKnob, leaving the slider's value alone (when a parameter attachment owns it). */
+    void setKnobDisplay (const juce::String& id, const juce::String& valueText, float match = -1.0f, float origin = 0.0f);
     void setDirectMatched (bool matched);
     juce::Slider* slider (const juce::String& id);
+    juce::StringArray knobIds() const;
+
+    /** Called when the Direct-mode switch is clicked: true for Matched, false for From input. */
+    std::function<void (bool matched)> onDirectModeChange;
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     struct Knob
@@ -41,6 +49,7 @@ private:
 
     std::vector<Group> groups;
     bool directMatched = true;
+    juce::Rectangle<int> directSwitch;
     juce::Colour accent;
 };
 } // namespace roommatch::ui

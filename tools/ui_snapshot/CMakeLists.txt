@@ -1,7 +1,7 @@
 # Renders the interface to PNG with no display, for layout review on a headless machine.
 juce_add_console_app(ui_snapshot PRODUCT_NAME "ui_snapshot")
 
-target_sources(ui_snapshot PRIVATE main.cpp QuickAnalysis.cpp)
+target_sources(ui_snapshot PRIVATE main.cpp)
 target_include_directories(ui_snapshot SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/external)
 target_compile_definitions(ui_snapshot PRIVATE
     RM_SOURCE_DIR="${PROJECT_SOURCE_DIR}"

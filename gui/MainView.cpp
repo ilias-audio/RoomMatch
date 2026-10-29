@@ -111,7 +111,7 @@ void MainView::paintHeader (juce::Graphics& g, juce::Rectangle<float> r)
 
     // Output and voice on the right; the Monitor switch in the middle.
     auto right = r.removeFromRight (300.0f).reduced (0.0f, 8.0f);
-    drawChip (g, right.removeFromRight (90.0f), "Out  -1.2 dB", colours::muted, false);
+    drawChip (g, right.removeFromRight (90.0f), "Out  " + model.outputText, colours::muted, false);
     right.removeFromRight (8.0f);
     drawChip (g, right.removeFromRight (150.0f), juce::String::fromUTF8 ("\xe2\x96\xb6  ") + model.voiceName, colours::muted, false);
 
@@ -187,6 +187,7 @@ void MainView::paintCard (juce::Graphics& g, juce::Rectangle<float> r)
 
     // Fine-tune switch (impulse responses only) with its info icon.
     auto fine = inner.removeFromTop (26.0f);
+    fineTuneHit = fine.withWidth (118.0f);
     const auto sw = fine.removeFromLeft (38.0f).withSizeKeepingCentre (34.0f, 18.0f);
     const bool fineTune = model.source == ViewModel::Source::impulseResponse && model.fineTuneOn;
     g.setColour (fineTune ? accent : colours::gridStrong);
@@ -206,7 +207,8 @@ void MainView::paintCard (juce::Graphics& g, juce::Rectangle<float> r)
     g.setColour (colours::muted);
     g.drawText (model.cardNote, inner.removeFromTop (20.0f), juce::Justification::centredLeft);
     inner.removeFromTop (8.0f);
-    drawButton (g, inner.removeFromTop (30.0f), "Reset all to match", accent, false);
+    resetHit = inner.removeFromTop (30.0f);
+    drawButton (g, resetHit, "Reset all to match", accent, false);
     inner.removeFromTop (6.0f);
     drawButton (g, inner.removeFromTop (30.0f), "Room details", accent, false);
 
@@ -242,6 +244,15 @@ void MainView::paintCard (juce::Graphics& g, juce::Rectangle<float> r)
         g.drawFittedText (n, line.reduced (8.0f, 4.0f).toNearestInt(), juce::Justification::centredLeft, 3);
         inner.removeFromTop (6.0f);
     }
+}
+
+void MainView::mouseDown (const juce::MouseEvent& e)
+{
+    const auto p = e.position;
+    if (fineTuneHit.contains (p) && model.source == ViewModel::Source::impulseResponse && onFineTuneChange != nullptr)
+        onFineTuneChange (! model.fineTuneOn);
+    else if (resetHit.contains (p) && onResetToMatch != nullptr)
+        onResetToMatch();
 }
 
 void MainView::paintStatus (juce::Graphics& g, juce::Rectangle<float> r)

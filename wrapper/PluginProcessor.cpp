@@ -1,17 +1,20 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Parameters.h"
 
 RoomMatchProcessor::RoomMatchProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      state (*this, nullptr, "Parameters", roommatch::plugin::createParameterLayout())
 {
+    // Until files can be loaded, the plugin opens on the first built-in example.
+    if (const auto names = roommatch::plugin::exampleNames(); ! names.isEmpty())
+        if (auto m = roommatch::plugin::loadExample (names[0]))
+            current = std::move (*m);
 }
 
-void RoomMatchProcessor::prepareToPlay (double sampleRate, int)
-{
-    currentSampleRate = sampleRate;
-}
+void RoomMatchProcessor::prepareToPlay (double, int) {}
 
 bool RoomMatchProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
@@ -39,6 +42,36 @@ void RoomMatchProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         else
             buffer.clear (ch, 0, buffer.getNumSamples());
     }
+}
+
+const roommatch::fdnb::Params& RoomMatchProcessor::activeBase() const noexcept
+{
+    return fineTuneActive() ? *current.fineTuned : current.network;
+}
+
+// Saved: the controls, the Fine-tune switch and which example is loaded (sessions will keep the knob sets
+// themselves once files can be matched).
+void RoomMatchProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    auto s = state.copyState();
+    s.setProperty ("example", current.name, nullptr);
+    s.setProperty ("fineTune", fineTune, nullptr);
+    if (const auto xml = s.createXml())
+        copyXmlToBinary (*xml, dest);
+}
+
+void RoomMatchProcessor::setStateInformation (const void* data, int size)
+{
+    const auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr || ! xml->hasTagName (state.state.getType()))
+        return;
+    auto s = juce::ValueTree::fromXml (*xml);
+    fineTune = s.getProperty ("fineTune", true);
+    if (auto m = roommatch::plugin::loadExample (s.getProperty ("example").toString()))
+        current = std::move (*m);
+    s.removeProperty ("example", nullptr);
+    s.removeProperty ("fineTune", nullptr);
+    state.replaceState (s);
 }
 
 juce::AudioProcessorEditor* RoomMatchProcessor::createEditor()

@@ -63,20 +63,43 @@ void KnobStrip::setAccent (juce::Colour c)
 
 void KnobStrip::setKnob (const juce::String& id, float position, const juce::String& valueText, float match, float origin)
 {
+    if (auto* s = slider (id))
+        s->setValue (position, juce::dontSendNotification);
+    setKnobDisplay (id, valueText, match, origin);
+}
+
+void KnobStrip::setKnobDisplay (const juce::String& id, const juce::String& valueText, float match, float origin)
+{
     for (auto& g : groups)
         for (auto& k : g.knobs)
             if (k.id == id)
             {
+                auto& props = k.slider->getProperties();
+                const auto changed = k.value != valueText || ! props.contains ("origin")
+                                     || ! juce::exactlyEqual (static_cast<float> (props["origin"]), origin)
+                                     || (match >= 0.0f) != props.contains ("match")
+                                     || (match >= 0.0f && ! juce::exactlyEqual (static_cast<float> (props["match"]), match));
+                if (! changed)
+                    return;
                 k.value = valueText;
-                k.slider->setValue (position, juce::dontSendNotification);
                 if (match >= 0.0f)
-                    k.slider->getProperties().set ("match", match);
+                    props.set ("match", match);
                 else
-                    k.slider->getProperties().remove ("match");
-                k.slider->getProperties().set ("origin", origin);
+                    props.remove ("match");
+                props.set ("origin", origin);
+                k.slider->repaint();
                 repaint();
                 return;
             }
+}
+
+juce::StringArray KnobStrip::knobIds() const
+{
+    juce::StringArray ids;
+    for (const auto& g : groups)
+        for (const auto& k : g.knobs)
+            ids.add (k.id);
+    return ids;
 }
 
 void KnobStrip::setDirectMatched (bool matched)
@@ -108,7 +131,10 @@ void KnobStrip::resized()
         g.area = area.removeFromLeft (w);
         auto inner = g.area.reduced (spare / 2, 0).withTrimmedTop (30);
         if (g.hasDirectSwitch)
+        {
             inner.removeFromLeft (switchWidth);
+            directSwitch = { g.area.getX() + 12, g.area.getY() + 50, switchWidth - 20, 46 };
+        }
         for (auto& k : g.knobs)
         {
             auto cell = inner.removeFromLeft (cellWidth);
@@ -137,7 +163,7 @@ void KnobStrip::paint (juce::Graphics& g)
         if (grp.hasDirectSwitch)
         {
             // Direct mode: Matched (the full matched room) or From input (the host's dry signal, with Mix).
-            const auto sw = juce::Rectangle<int> (grp.area.getX() + 12, grp.area.getY() + 50, switchWidth - 20, 46).toFloat();
+            const auto sw = directSwitch.toFloat();
             g.setColour (colours::background);
             g.fillRoundedRectangle (sw, 5.0f);
             const auto half = sw.getHeight() / 2.0f;
@@ -165,5 +191,11 @@ void KnobStrip::paint (juce::Graphics& g)
             g.drawText (k.value, b.withY (b.getBottom() + 2).withHeight (18).expanded (10, 0), juce::Justification::centred);
         }
     }
+}
+
+void KnobStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (directSwitch.contains (e.getPosition()) && onDirectModeChange != nullptr)
+        onDirectModeChange (e.getPosition().y < directSwitch.getCentreY());
 }
 } // namespace roommatch::ui

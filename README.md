@@ -4,8 +4,9 @@ A reverb plugin (VST3, AU) and standalone app that sets its own controls from a 
 response, or a voice recorded in a room. A small neural network sets every control of an efficient algorithmic
 reverb (a feedback delay network). Adjust it with ordinary reverb controls, and watch its technical graphs.
 
-**Status:** pre-release, being built for a demo at DMRN+21 (11 December 2026). The current build is a smoke test:
-audio passes straight through.
+**Status:** pre-release, being built for a demo at DMRN+21 (11 December 2026). The current build shows the
+interface on a built-in example room: the knobs are host parameters and the graphs follow them. Audio still passes
+straight through; the real-time reverb engine connects next.
 
 ## Build on a Mac (Apple silicon, macOS 14+)
 
@@ -33,14 +34,21 @@ To debug inside a host, use `cmake --preset mac-xcode` and open the Xcode projec
 - Its tests build with `pixi run test`; `pixi.toml` provides cmake, ninja and a compiler.
 - Without pixi: `cmake --preset linux-core && cmake --build --preset linux-core && ctest --preset linux-core`.
 
+The interface also builds on a headless Linux machine, for review without a Mac: `pixi run -e gui build-gui`
+builds `ui_snapshot` (the view from data files) and `plugin_snapshot` (the plugin's own processor and editor:
+checks audio pass-through, the match surviving a host-style reset and the saved state, then writes PNGs).
+
 ## Layout
 
 | folder | contents |
 |---|---|
 | `core/` | engine, estimator, analysis and conditioning code (no JUCE) |
-| `wrapper/` | the JUCE plugin: processor and editor |
-| `tests/` | unit and parity tests (doctest) |
-| `tools/` | `mac_check.sh` (Mac build and validation report), `check_public.sh` (release hygiene) |
+| `gui/` | the interface: main view, graphs, knobs, theme (JUCE, no plugin code) |
+| `wrapper/` | the JUCE plugin: parameters, processor, editor, graph worker, built-in examples |
+| `models/` | the network bundle: ONNX graph, manifest, golden cases, weights licence |
+| `assets/` | fonts and the built-in example rooms, with their credits |
+| `tests/` | unit and parity tests (doctest), with golden data from the research code |
+| `tools/` | `mac_check.sh` (Mac build and validation report), `check_public.sh` (release hygiene), `ui_snapshot` and `plugin_snapshot` (headless PNGs) |
 | `external/` | JUCE (submodule) and vendored libraries |
 
 ## Licence
