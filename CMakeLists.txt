@@ -27,6 +27,7 @@ option(RM_BUILD_PLUGIN "Build the JUCE plugin and standalone app" ${_rm_plugin_d
 option(RM_BUILD_UI_SNAPSHOT "Build the headless tools that render the interface to PNG (ui_snapshot, plugin_snapshot)" OFF)
 option(RM_BUILD_TESTS "Build the unit tests" ON)
 
+include(cmake/OnnxRuntime.cmake)
 add_subdirectory(core)
 
 if(RM_BUILD_PLUGIN OR RM_BUILD_UI_SNAPSHOT)
@@ -42,4 +43,8 @@ endif()
 if(RM_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+    # The estimator's tests run this platform's ONNX Runtime from the download cache on the bundles in models/.
+    target_compile_definitions(roommatch_tests PRIVATE
+        RM_ORT_LIBRARY="${RM_ORT_LIBRARY}"
+        RM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 endif()
