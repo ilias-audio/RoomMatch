@@ -100,7 +100,10 @@ inline double maxAbsDiff (const std::vector<double>& a, const std::vector<double
 {
     double worst = 0.0;
     for (std::size_t i = 0; i < n; ++i)
-        worst = std::max (worst, std::abs (a[i] - b[i]));
+    {
+        const auto d = std::abs (a[i] - b[i]);
+        worst = d > worst || std::isnan (d) ? d : worst;   // a NaN must not pass as a small difference
+    }
     return worst;
 }
 

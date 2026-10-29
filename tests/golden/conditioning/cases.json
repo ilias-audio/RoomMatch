@@ -6,9 +6,10 @@
   "uniform": "((s >> 11) * 2^-53) * 2 - 1"
  },
  "rules": {
-  "detect_v1": {
+  "detect_v2": {
    "peak_s": 0.6,
-   "rise_db": 14.5
+   "rise_db": 13.5,
+   "floor_db": 40.0
   }
  },
  "items": [
@@ -159,7 +160,7 @@
    },
    "detect": {
     "peak_s": 0.0,
-    "rise_db": 2.140026578766154,
+    "rise_db": 0.6675055447048024,
     "kind": "impulse_response"
    }
   },
@@ -242,7 +243,7 @@
    },
    "detect": {
     "peak_s": 0.0,
-    "rise_db": 2.3234788321948656,
+    "rise_db": 0.6925538490883412,
     "kind": "impulse_response"
    }
   },
@@ -325,7 +326,7 @@
    },
    "detect": {
     "peak_s": 0.0,
-    "rise_db": 2.6537461568861573,
+    "rise_db": 1.8308001298827747,
     "kind": "impulse_response"
    }
   },
@@ -408,8 +409,8 @@
    },
    "detect": {
     "peak_s": 0.0,
-    "rise_db": 129.04727534544375,
-    "kind": "recording"
+    "rise_db": 5.067372838636167,
+    "kind": "impulse_response"
    }
   },
   {
@@ -491,8 +492,8 @@
    },
    "detect": {
     "peak_s": 0.0,
-    "rise_db": 29.55029202576567,
-    "kind": "recording"
+    "rise_db": 1.8688327211767017,
+    "kind": "impulse_response"
    }
   },
   {
@@ -1087,7 +1088,7 @@
    },
    "detect": {
     "peak_s": 0.01,
-    "rise_db": 0.7227410015482292,
+    "rise_db": 0.4714671206684429,
     "kind": "impulse_response"
    }
   },
@@ -1126,7 +1127,7 @@
    },
    "detect": {
     "peak_s": 0.14,
-    "rise_db": 40.23691729418444,
+    "rise_db": 37.2801997482927,
     "kind": "recording"
    }
   },
@@ -2277,7 +2278,7 @@
    },
    "detect": {
     "peak_s": 30.0,
-    "rise_db": 48.164799306236986,
+    "rise_db": 40.0,
     "kind": "recording"
    }
   },
@@ -2369,14 +2370,14 @@
    },
    "detect": {
     "peak_s": 0.0,
-    "rise_db": 187.95880017344075,
+    "rise_db": 40.0,
     "kind": "recording"
    }
   },
   {
    "name": "silence",
-   "about": "1 s of digital silence: no window",
-   "truth": null,
+   "about": "1 s of digital silence: no window, detected as silent",
+   "truth": "silent",
    "fs": 48000,
    "channel": "left",
    "synthetic": {
@@ -2390,6 +2391,11 @@
     "candidates": [],
     "threshold_db": null,
     "active_s": 0.0
+   },
+   "detect": {
+    "peak_s": 0.0,
+    "rise_db": 0.0,
+    "kind": "silent"
    }
   }
  ]

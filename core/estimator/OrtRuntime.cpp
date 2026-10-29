@@ -25,7 +25,8 @@ GetApiBase open (const std::filesystem::path& path, std::string& error)
 {
 #if defined(_WIN32)
     // Its dependencies (onnxruntime_providers_shared.dll) come from its own folder, not the search path.
-    const auto handle = LoadLibraryExW (path.c_str(), nullptr,
+    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR refuses a path with forward slashes.
+    const auto handle = LoadLibraryExW (std::filesystem::path (path).make_preferred().c_str(), nullptr,
                                         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (handle == nullptr)
     {
