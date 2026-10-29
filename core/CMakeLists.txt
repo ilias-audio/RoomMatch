@@ -27,7 +27,8 @@ if(MSVC)
     target_compile_options(roommatch_core PRIVATE /W4)
 else()
     # No fused multiply-adds: the analysis port matches numpy to the last bit (its noise-floor test reads the rounding
-    # of cumulative sums on noise-free renders), and an FMA changes those bits. GCC does not contract under
-    # -std=c++20; clang, as on the Mac, does by default.
+    # of cumulative sums on noise-free renders), and an FMA changes those bits. GCC and clang both contract C++ by
+    # default wherever the target has FMA (Apple silicon, aarch64, x86-64-v3); baseline x86-64 has none, which is why
+    # the Linux build matched without this.
     target_compile_options(roommatch_core PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 endif()

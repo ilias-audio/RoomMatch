@@ -18,8 +18,11 @@ inline constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 double pairwiseSum (std::span<const double> a);
 double mean (std::span<const double> a);
 
-/** A least-squares line y = intercept + slope * t as numpy.linalg.lstsq returns it: no points give a zero line,
-    one point the minimum-norm solution. */
+/** A least-squares line y = intercept + slope * t: the solution numpy.linalg.lstsq and np.polyfit return (no points
+    give a zero line, one point the minimum-norm solution), but not their rounding. Those solve through LAPACK's SVD;
+    this closed form differs by about 1e-13 relative. Thresholds read its result (the tail still decaying, Lundeby's
+    iteration, the validity of a regression): the flags match on the golden data, so the difference is unlikely to
+    decide one, but "every sum in numpy's order" holds for the sums, not for these regressions. */
 struct Line
 {
     double intercept = 0.0;
