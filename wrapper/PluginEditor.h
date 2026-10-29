@@ -41,6 +41,7 @@ private:
     roommatch::fdnb::Params effective;
     std::optional<roommatch::fdnb::Controls> shownControls;
     bool shownFineTune = false;
+    double shownRate = -1.0;
     int requested = 0;
     double graphMs = 0.0;
     roommatch::plugin::GraphWorker worker;     // last: stopped before anything its callback touches

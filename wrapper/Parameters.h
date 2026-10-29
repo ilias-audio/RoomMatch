@@ -28,12 +28,27 @@ inline constexpr const char* lowCut = "lowCut";
 inline constexpr const char* highCut = "highCut";
 inline constexpr const char* mix = "mix";
 inline constexpr const char* output = "output";
+
+inline constexpr const char* all[] { predelay, decay, bassDecay, trebleDecay, size, diffusion, width, directMode,
+                                     direct, early, late, low, high, lowCut, highCut, mix, output };
 } // namespace param
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-/** The controls as the parameters stand. Reads the parameters' atomics, so any thread may call it. */
+/** The controls as the parameters stand. Looks the parameters up by id, which may allocate: not on the audio
+    thread (use a ControlReader there). */
 fdnb::Controls readControls (const juce::AudioProcessorValueTreeState&);
+
+/** Reads the controls from the parameters' atomics, looked up once: safe on any thread, the audio thread included. */
+class ControlReader
+{
+public:
+    explicit ControlReader (const juce::AudioProcessorValueTreeState&);
+    fdnb::Controls read() const noexcept;
+
+private:
+    std::vector<const std::atomic<float>*> raw;     // in the order of param::all
+};
 
 /** A float parameter's value as text (the knob and the host show the same). */
 juce::String formatValue (const juce::String& id, float value);

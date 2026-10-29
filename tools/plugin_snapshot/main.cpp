@@ -1,6 +1,7 @@
 // Runs the plugin's processor and editor without a host or a display:  plugin_snapshot <out-dir> [scale]
-// Checks pass-through audio, the match coming back bit for bit after a host-style reset, and the saved state's
-// round trip; then writes PNGs of the editor at the match and with knobs moved. Exit code 1 if a check fails.
+// Checks the audio (at the match, the plugin's output is the reverb's impulse response; From input with Mix at 0
+// is the dry signal), the match coming back bit for bit after a host-style reset, and the saved state's round
+// trip; then times a graph update and writes PNGs of the editor. Exit code 1 if a check fails.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "QuickAnalysis.hpp"
+#include "dsp/Fft.hpp"
 #include "engines/fdn_b/Render.hpp"
 
 namespace
@@ -62,17 +64,60 @@ int main (int argc, char** argv)
 
     processor.setPlayConfigDetails (2, 2, 48000.0, 256);
     processor.prepareToPlay (48000.0, 256);
-    juce::AudioBuffer<float> buffer (2, 256), dry (2, 256);
-    for (int ch = 0; ch < 2; ++ch)
-        for (int i = 0; i < 256; ++i)
-            dry.setSample (ch, i, std::sin (0.01f * static_cast<float> (i * (ch + 1))));
-    buffer.makeCopyOf (dry);
     juce::MidiBuffer midi;
-    processor.processBlock (buffer, midi);
-    bool same = true;
-    for (int ch = 0; ch < 2; ++ch)
-        same = same && std::memcmp (buffer.getReadPointer (ch), dry.getReadPointer (ch), 256 * sizeof (float)) == 0;
-    check (same, "audio passes through unchanged");
+    {
+        // An impulse through the plugin, against the offline render with the real-time output FIR (the engine's P1).
+        const auto n = static_cast<std::size_t> (roommatch::fdnb::kIrLength);
+        std::vector<double> got (n);
+        juce::AudioBuffer<float> buffer (2, 256);
+        for (std::size_t start = 0; start < n; start += 256)
+        {
+            buffer.clear();
+            if (start == 0)
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.setSample (ch, 0, 1.0f);
+            processor.processBlock (buffer, midi);
+            for (std::size_t i = 0; i < 256 && start + i < n; ++i)
+                got[start + i] = buffer.getSample (0, static_cast<int> (i));
+        }
+        auto flat = processor.activeBase();
+        flat.eq3Db = {};
+        flat.edgeHz = 23000.0;
+        auto want = roommatch::dsp::convolve (roommatch::fdnb::renderImpulse (flat, {}, static_cast<int> (n), false),
+                                              roommatch::fdnb::realtimeOutputFir (processor.activeBase()));
+        want.resize (n);
+        double num = 0.0, den = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            num += (got[i] - want[i]) * (got[i] - want[i]);
+            den += want[i] * want[i];
+        }
+        std::printf ("     plugin output vs the offline render: rel L2 %.2e\n", std::sqrt (num / den));
+        check (std::sqrt (num / den) <= 1e-5, "at the match, the plugin's output is the reverb's impulse response");
+    }
+    {
+        // From input with Mix at 0: once the 20 ms glides settle, exactly the dry signal.
+        set (processor, param::directMode, 1.0f);
+        set (processor, param::mix, 0.0f);
+        processor.updateEngine();   // the timer's job in a host
+        juce::AudioBuffer<float> buffer (2, 256), dry (2, 256);
+        auto worst = 0.0f;
+        for (int block = 0; block < 40; ++block)
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                    dry.setSample (ch, i, std::sin (0.01f * static_cast<float> ((block * 256 + i) * (ch + 1))));
+            buffer.makeCopyOf (dry);
+            processor.processBlock (buffer, midi);
+            if (block >= 20)
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < 256; ++i)
+                        worst = std::max (worst, std::abs (buffer.getSample (ch, i) - dry.getSample (ch, i)));
+        }
+        check (juce::exactlyEqual (worst, 0.0f), "Direct mode From input with Mix at 0 gives the dry signal");
+        resetAll (processor);
+        processor.updateEngine();
+    }
 
     // A host resets through the 0..1 scale; the controls must still leave the match bit for bit.
     set (processor, param::decay, 2.0f);

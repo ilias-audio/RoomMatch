@@ -10,6 +10,12 @@ file(GLOB_RECURSE RM_CORE_SOURCES CONFIGURE_DEPENDS
 
 add_library(roommatch_core STATIC ${RM_CORE_SOURCES})
 
+# pffft (external/pffft, FFTPACK-derived BSD-style licence), the real-time FFT behind dsp::Convolver, is C and
+# builds as C, as it is written (its SIMD paths include SSE on x86 and NEON on Apple silicon); no warnings from it.
+set(RM_PFFFT ${PROJECT_SOURCE_DIR}/external/pffft/pffft.c)
+target_sources(roommatch_core PRIVATE ${RM_PFFFT})
+set_source_files_properties(${RM_PFFFT} PROPERTIES COMPILE_OPTIONS "$<IF:$<C_COMPILER_ID:MSVC>,/w,-w>")
+
 target_include_directories(roommatch_core PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(roommatch_core SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/external/pocketfft)
 target_compile_definitions(roommatch_core PRIVATE
