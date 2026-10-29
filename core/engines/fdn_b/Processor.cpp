@@ -447,12 +447,20 @@ double Processor::readLine (Line& l) noexcept
     auto y = 0.0;
     if (! l.thiranOn || l.thiranMix < 1.0)
     {
-        // 4-point Lagrange on the taps m - 1 .. m + 2, for the delay d = 1 + frac from the first: exact on whole
-        // samples, and its gain stays within 1 (-0.23 dB at 8 kHz in the worst case, half a sample).
+        // 6-point Lagrange on the taps m - 2 .. m + 3, for the delay d = 2 + frac from the first: exact on whole
+        // samples. 4-point loses 0.23 dB per pass at 8 kHz at half a sample, comparable to a long decay's own loss
+        // per pass: while Size swept (test C5c) the 8 kHz octave drifted up to 2.07 dB; 6-point, 1.33 dB with
+        // rounded delays and 1.42 dB with Thiran (2026-10-29).
         const auto m = static_cast<int> (std::floor (l.position));
-        const auto d = 1.0 + (l.position - m);
-        y = -(d - 1.0) * (d - 2.0) * (d - 3.0) / 6.0 * at (m - 1) + d * (d - 2.0) * (d - 3.0) / 2.0 * at (m)
-            - d * (d - 1.0) * (d - 3.0) / 2.0 * at (m + 1) + d * (d - 1.0) * (d - 2.0) / 6.0 * at (m + 2);
+        const auto d = 2.0 + (l.position - m);
+        for (int k = 0; k < 6; ++k)
+        {
+            auto h = 1.0;
+            for (int j = 0; j < 6; ++j)
+                if (j != k)
+                    h *= (d - j) / static_cast<double> (k - j);
+            y += h * at (m - 2 + k);
+        }
     }
     if (! l.thiranOn)
         return y;
