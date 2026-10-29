@@ -8,6 +8,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "Match.h"
+#include "Matcher.h"
 #include "Parameters.h"
 #include "engines/fdn_b/Controls.hpp"
 #include "engines/fdn_b/Params.hpp"
@@ -67,7 +68,19 @@ public:
     /** The rate the host runs at (0 before prepareToPlay). */
     double hostSampleRate() const noexcept { return hostRate.load(); }
 
+    /** Matches a file on the matcher's thread; the knobs change when it is done. Message thread. */
+    void matchFile (const juce::File&);
+    /** The same, on the calling thread (the headless tool); false with the reason in matchStatus() on failure. */
+    bool matchFileNow (const juce::File&);
+    bool matching() const noexcept { return matcher.busy(); }
+    /** What the last match attempt says (its error, empty after a success), and a counter that moves whenever the
+        match or this status changes. Message thread. */
+    const juce::String& matchStatus() const noexcept { return status; }
+    int matchVersion() const noexcept { return version.load(); }
+
 private:
+    void matched (const roommatch::plugin::Matcher::Outcome&);
+    void setMatch (roommatch::plugin::Match);
     void timerCallback() override { updateEngine(); }
     void updateCuts() noexcept;
 
@@ -83,12 +96,17 @@ private:
     int matchSerial = 0, sentMatch = -1;
     std::atomic<double> tailSeconds { 2.0 }, hostRate { 0.0 };
 
+    juce::String status;
+    std::atomic<int> version { 0 };   // setStateInformation may run on a host thread
+
     // Audio thread.
     int blockSize = 0;
     std::vector<float> mono, wetL, wetR;
     juce::SmoothedValue<float> outputGain, wetGain, dryGain;
     std::array<juce::IIRFilter, 2> lowCut, highCut;
     float lowCutHz = 0.0f, highCutHz = 0.0f;     // the cuts' current corners, 0 when off
+
+    roommatch::plugin::Matcher matcher;            // last: its callback uses everything above
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RoomMatchProcessor)
 };

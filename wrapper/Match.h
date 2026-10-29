@@ -15,12 +15,23 @@ namespace roommatch::plugin
     the reference that the graphs and the Monitor compare against. */
 struct Match
 {
-    juce::String name, fileName, credit;
+    juce::String name, fileName, credit, path;
     bool impulseResponse = true;
     fdnb::Params network;
     std::optional<fdnb::Params> fineTuned;
-    std::shared_ptr<const std::vector<double>> reference;     // 48 kHz, unit energy over its first 4 s
+    std::shared_ptr<const std::vector<double>> reference;     // 48 kHz, unit energy over its first 4 s; none for a
+                                                              // recording (or a session whose file is gone)
+    // The reference card: the loaded file's 10 ms envelope (dB re its loudest frame) and the 4 s windows the network
+    // heard (start, seconds).
+    std::vector<float> cardEnvelopeDb;
+    float cardSeconds = 0.0f;
+    std::vector<float> cardWindowsSec;
+    juce::StringArray notices;                                // plain-language warnings about this match
+    double networkMs = 0.0, fineTuneMs = 0.0;
 };
+
+/** The card's envelope: 10 ms RMS of `x` (48 kHz) in dB re its loudest frame. */
+std::vector<float> envelopeDb (const std::vector<double>& x);
 
 /** Knobs in the model bundle's JSON layout (golden data, examples, presets): the "params" object, plus the band
     edge kept beside it. Throws std::exception on a missing or malformed field. */

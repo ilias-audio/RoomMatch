@@ -13,11 +13,21 @@ target_sources(roommatch_plugin_code INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Parameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Match.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/GraphWorker.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Matcher.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PluginEditor.cpp)
 target_include_directories(roommatch_plugin_code INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(roommatch_plugin_code SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/external)   # nlohmann/json.hpp
-target_compile_definitions(roommatch_plugin_code INTERFACE RM_PRODUCT_NAME="${PRODUCT_NAME}")
+# The network: ONNX Runtime and the model bundle travel inside each plug-in (below); the build machine's paths are
+# the fallback for a development build.
+set(RM_MODEL_ID roomnet-2026-10)
+get_filename_component(RM_ORT_FILENAME "${RM_ORT_LIBRARY}" NAME)
+target_compile_definitions(roommatch_plugin_code INTERFACE
+    RM_PRODUCT_NAME="${PRODUCT_NAME}"
+    RM_MODEL_ID="${RM_MODEL_ID}"
+    RM_ORT_FILENAME="${RM_ORT_FILENAME}"
+    RM_ORT_LIBRARY="${RM_ORT_LIBRARY}"
+    RM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
 target_link_libraries(roommatch_plugin_code INTERFACE roommatch_gui roommatch_examples)
 
 if(NOT RM_BUILD_PLUGIN)
@@ -43,7 +53,7 @@ juce_add_plugin(RoomMatchPlugin
     AU_MAIN_TYPE kAudioUnitType_Effect
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Records a short voice clip to match the room it was recorded in."
-    COPY_PLUGIN_AFTER_BUILD TRUE)      # becomes FALSE + juce_enable_copy_plugin_step once ONNX Runtime is bundled
+    COPY_PLUGIN_AFTER_BUILD FALSE)     # copied after the payload below (juce_enable_copy_plugin_step)
 
 target_compile_definitions(RoomMatchPlugin PUBLIC
     JUCE_WEB_BROWSER=0
@@ -59,3 +69,23 @@ target_link_libraries(RoomMatchPlugin
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Inside every bundle: ONNX Runtime in Contents/Frameworks and the model in Contents/Resources/models, then an ad-hoc
+# signature over the whole bundle (the library first), then the copy into ~/Library/Audio/Plug-Ins.
+if(APPLE)
+    foreach(format VST3 AU Standalone)
+        set(t RoomMatchPlugin_${format})
+        if(TARGET ${t})
+            set(c "$<TARGET_BUNDLE_CONTENT_DIR:${t}>")
+            add_custom_command(TARGET ${t} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${c}/Frameworks" "${c}/Resources/models"
+                COMMAND ${CMAKE_COMMAND} -E copy "${RM_ORT_LIBRARY}" "${c}/Frameworks/${RM_ORT_FILENAME}"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/models/${RM_MODEL_ID}"
+                        "${c}/Resources/models/${RM_MODEL_ID}"
+                COMMAND codesign --force --sign - "${c}/Frameworks/${RM_ORT_FILENAME}"
+                COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${t}>"
+                VERBATIM)
+        endif()
+    endforeach()
+endif()
+juce_enable_copy_plugin_step(RoomMatchPlugin)

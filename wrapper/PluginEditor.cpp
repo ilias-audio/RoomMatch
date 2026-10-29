@@ -13,12 +13,12 @@ namespace plugin = roommatch::plugin;
 namespace param = roommatch::plugin::param;
 
 RoomMatchEditor::RoomMatchEditor (RoomMatchProcessor& p)
-    : AudioProcessorEditor (p), processor (p),
+    : AudioProcessorEditor (p), owner (p),
       worker ([this] (const plugin::GraphWorker::Result& r) { showGraphs (r); })
 {
     addAndMakeVisible (view);
 
-    auto& state = processor.parameters();
+    auto& state = owner.parameters();
     auto& knobs = view.knobs();
     for (const auto& id : knobs.knobIds())
         if (auto* parameter = state.getParameter (id))
@@ -28,8 +28,9 @@ RoomMatchEditor::RoomMatchEditor (RoomMatchProcessor& p)
         *state.getParameter (param::directMode), [this] (float index) { view.knobs().setDirectMatched (index < 0.5f); });
     directModeAttachment->sendInitialUpdate();
     knobs.onDirectModeChange = [this] (bool matched) { directModeAttachment->setValueAsCompleteGesture (matched ? 0.0f : 1.0f); };
-    view.onFineTuneChange = [this] (bool on) { processor.setFineTune (on); refresh (true); };
+    view.onFineTuneChange = [this] (bool on) { owner.setFineTune (on); refresh (true); };
     view.onResetToMatch = [this] { resetToMatch(); };
+    view.onMatchButton = [this] { chooseFile(); };
 
     // Laid out at 1280 x 800 and scaled as a whole.
     setResizable (true, true);
@@ -62,27 +63,29 @@ void RoomMatchEditor::timerCallback()
 void RoomMatchEditor::updateNow()
 {
     refresh (true, false);
-    if (const auto& reference = processor.match().reference; reference != nullptr && ! reference->empty())
-        showGraphs (plugin::GraphWorker::compute (effective, *reference, ++requested));
+    showGraphs (plugin::GraphWorker::compute (effective, owner.match().reference, ++requested));
 }
 
 bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
 {
-    const auto controls = plugin::readControls (processor.parameters());
-    const auto fineTune = processor.fineTuneActive();
-    const auto rate = processor.hostSampleRate();
-    if (! force && shownControls == controls && shownFineTune == fineTune && juce::exactlyEqual (shownRate, rate))
+    const auto controls = plugin::readControls (owner.parameters());
+    const auto fineTune = owner.fineTuneActive();
+    const auto rate = owner.hostSampleRate();
+    const auto version = owner.matchVersion();
+    if (! force && shownControls == controls && shownFineTune == fineTune && juce::exactlyEqual (shownRate, rate)
+        && shownVersion == version)
         return false;
     shownControls = controls;
     shownFineTune = fineTune;
     shownRate = rate;
+    shownVersion = version;
 
-    const auto& match = processor.match();
-    const auto& base = processor.activeBase();
+    const auto& match = owner.match();
+    const auto& base = owner.activeBase();
     effective = roommatch::fdnb::applyControls (base, controls);
 
     // Knob texts, and a mark at the matched position of each control that comes from the match.
-    auto& state = processor.parameters();
+    auto& state = owner.parameters();
     auto& knobs = view.knobs();
     for (const auto& id : knobs.knobIds())
     {
@@ -112,13 +115,28 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
     model.fileName = match.fileName.isNotEmpty() ? match.fileName : juce::String ("No file loaded");
     model.source = match.impulseResponse ? ViewModel::Source::impulseResponse : ViewModel::Source::recording;
     model.fineTuneOn = fineTune;
-    model.cardNote = ! match.fineTuned.has_value() ? "Network only"
-                     : fineTune                    ? "Fine-tuned: decay and colour corrected"
-                                                   : "Network only (Fine-tune off)";
-    model.cardInfo = "48 kHz   " + juce::String (seconds, 1) + " s   mono   "
-                     + (base.edgeHz >= 20000.0 ? juce::String ("full bandwidth")
-                                               : "band-limited at " + juce::String (base.edgeHz / 1000.0, 1) + " kHz");
-    model.notices.clear();
+    // The card: the loaded file, what the network made of it, and how long that took.
+    model.cardEnvelopeDb = match.cardEnvelopeDb;
+    model.cardSeconds = match.cardSeconds > 0.0f ? match.cardSeconds : 4.0f;
+    model.cardWindowsSec = match.cardWindowsSec;
+    const auto ms = [] (double v) { return v < 1000.0 ? juce::String (juce::roundToInt (v)) + " ms" : juce::String (v / 1000.0, 2) + " s"; };
+    const auto timing = match.networkMs > 0.0 ? "network " + ms (match.networkMs)
+                                                    + (match.fineTuneMs > 0.0 ? ", fine-tune " + ms (match.fineTuneMs) : juce::String())
+                                              : juce::String();
+    if (owner.matching() || owner.matchStatus().isNotEmpty())
+        model.cardNote = owner.matchStatus();
+    else
+        model.cardNote = (! match.fineTuned.has_value() ? juce::String ("Network only")
+                          : fineTune                    ? juce::String ("Fine-tuned")
+                                                        : juce::String ("Network only (Fine-tune off)"))
+                         + (timing.isNotEmpty() ? ": " + timing : juce::String());
+    model.cardInfo = match.impulseResponse
+                         ? juce::String (model.cardSeconds, 1) + " s   "
+                               + (base.edgeHz >= 20000.0 ? juce::String ("full bandwidth")
+                                                         : "band-limited at " + juce::String (base.edgeHz / 1000.0, 1) + " kHz")
+                         : juce::String (model.cardSeconds, 1) + " s   " + juce::String (static_cast<int> (match.cardWindowsSec.size()))
+                               + " windows of 4 s heard";
+    model.notices = match.notices;
     if (rate > 0.0 && std::abs (rate - roommatch::fdnb::kFs) > 1.0)
     {
         // Until resampling is added the engine runs at the host's rate, so its times scale by 48 kHz / rate.
@@ -128,12 +146,13 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
                                                           : " plays " + juce::String (change) + " % shorter and higher")
                            + " until resampling is added: set the host to 48 kHz.");
     }
-    model.notices.add ("Preview: loading files, Monitor and the dry-file player come next.");
+    if (match.path.isEmpty() && ! owner.matching())
+        model.notices.add ("Drop an impulse response or a voice recording anywhere on this window to match its room.");
     model.statusLeft = statusLeft();
     model.statusRight = statusRight();
     view.setModel (model);
 
-    if (requestGraphs && match.reference != nullptr && ! match.reference->empty())
+    if (requestGraphs)
         worker.request (effective, match.reference, ++requested);
     return true;
 }
@@ -157,8 +176,6 @@ void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
     model.spectrumReferenceDb = g.spectrumReferenceDb;
     model.spectrumMatchDb = g.spectrumMatchDb;
     model.numbers = g.numbers;
-    model.cardEnvelopeDb = g.cardEnvelopeDb;
-    model.cardSeconds = g.cardSeconds;
     graphMs = r.milliseconds;
     model.statusRight = statusRight();
     view.setModel (model);
@@ -170,7 +187,7 @@ void RoomMatchEditor::resetToMatch()
     // engineer's own additions and stay.
     for (const auto& id : view.knobs().knobIds())
         if (plugin::comesFromMatch (id))
-            if (auto* parameter = processor.parameters().getParameter (id))
+            if (auto* parameter = owner.parameters().getParameter (id))
             {
                 parameter->beginChangeGesture();
                 parameter->setValueNotifyingHost (parameter->getDefaultValue());
@@ -181,7 +198,7 @@ void RoomMatchEditor::resetToMatch()
 
 juce::String RoomMatchEditor::statusLeft() const
 {
-    const auto& match = processor.match();
+    const auto& match = owner.match();
     return juce::String (RM_PRODUCT_NAME) + " " + roommatch::versionString()
            + (match.credit.isNotEmpty() ? juce::String::fromUTF8 ("   \xc2\xb7   Example: ") + match.credit : juce::String());
 }
@@ -189,9 +206,66 @@ juce::String RoomMatchEditor::statusLeft() const
 juce::String RoomMatchEditor::statusRight() const
 {
     const auto dot = juce::String::fromUTF8 ("   \xc2\xb7   ");
-    const auto rate = processor.getSampleRate();
+    const auto rate = owner.getSampleRate();
     return juce::String ("Host: ") + juce::PluginHostType().getHostDescription() + " ("
-           + juce::AudioProcessor::getWrapperTypeDescription (processor.wrapperType) + ")"
+           + juce::AudioProcessor::getWrapperTypeDescription (owner.wrapperType) + ")"
            + (rate > 0.0 ? dot + juce::String (rate / 1000.0, 1) + " kHz" : juce::String())
            + (graphMs > 0.0 ? dot + "graphs " + juce::String (juce::roundToInt (graphMs)) + " ms" : juce::String());
+}
+
+bool RoomMatchEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return std::any_of (files.begin(), files.end(), [] (const juce::String& f) { return plugin::Matcher::canRead (juce::File (f)); });
+}
+
+void RoomMatchEditor::fileDragEnter (const juce::StringArray&, int, int)
+{
+    dragging = true;
+    repaint();
+}
+
+void RoomMatchEditor::fileDragExit (const juce::StringArray&)
+{
+    dragging = false;
+    repaint();
+}
+
+void RoomMatchEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    dragging = false;
+    repaint();
+    for (const auto& f : files)
+        if (plugin::Matcher::canRead (juce::File (f)))
+        {
+            owner.matchFile (juce::File (f));
+            refresh (true);
+            return;
+        }
+}
+
+void RoomMatchEditor::chooseFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Match the room of an impulse response or a voice recording",
+                                                   juce::File(), "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc) {
+                              if (const auto file = fc.getResult(); file.existsAsFile())
+                              {
+                                  owner.matchFile (file);
+                                  refresh (true);
+                              }
+                          });
+}
+
+void RoomMatchEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (! dragging)
+        return;
+    const auto area = getLocalBounds().toFloat().reduced (6.0f);
+    g.setColour (roommatch::ui::colours::fromIr.withAlpha (0.12f));
+    g.fillRoundedRectangle (area, 10.0f);
+    g.setColour (roommatch::ui::colours::fromIr);
+    g.drawRoundedRectangle (area, 10.0f, 3.0f);
+    g.setFont (roommatch::ui::font (28.0f, roommatch::ui::Weight::bold));
+    g.drawText ("Drop to match this room", area, juce::Justification::centred);
 }

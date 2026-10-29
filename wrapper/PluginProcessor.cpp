@@ -14,7 +14,8 @@ RoomMatchProcessor::RoomMatchProcessor()
                           .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       state (*this, nullptr, "Parameters", roommatch::plugin::createParameterLayout()),
-      controls (state)
+      controls (state),
+      matcher ([this] (const roommatch::plugin::Matcher::Outcome& o) { matched (o); })
 {
     // Until files can be loaded, the plugin opens on the first built-in example.
     if (const auto names = roommatch::plugin::exampleNames(); ! names.isEmpty())
@@ -162,6 +163,39 @@ void RoomMatchProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
 }
 
+void RoomMatchProcessor::matchFile (const juce::File& file)
+{
+    status = "Matching " + file.getFileName() + juce::String::fromUTF8 ("\xe2\x80\xa6");
+    ++version;
+    matcher.matchFile (file);
+}
+
+bool RoomMatchProcessor::matchFileNow (const juce::File& file)
+{
+    const auto outcome = matcher.matchNow (file);
+    matched (outcome);
+    return outcome.match.has_value();
+}
+
+void RoomMatchProcessor::matched (const roommatch::plugin::Matcher::Outcome& outcome)
+{
+    status = outcome.error;
+    if (outcome.match)
+        setMatch (*outcome.match);
+    ++version;
+}
+
+void RoomMatchProcessor::setMatch (roommatch::plugin::Match m)
+{
+    {
+        const juce::ScopedLock hold (engineLock);
+        current = std::move (m);
+        fineTune = true;
+        ++matchSerial;
+    }
+    updateEngine (true);
+}
+
 void RoomMatchProcessor::setFineTune (bool on)
 {
     fineTune = on;
@@ -173,12 +207,23 @@ const roommatch::fdnb::Params& RoomMatchProcessor::activeBase() const noexcept
     return fineTuneActive() ? *current.fineTuned : current.network;
 }
 
-// Saved: the controls, the Fine-tune switch and which example is loaded (sessions will keep the knob sets
-// themselves once files can be matched).
+// Saved: the controls, the Fine-tune switch, and the match: an example by name, a matched file as its knob sets (so
+// a session recalls without the network; the graphs compare with the file again once it is dropped again).
 void RoomMatchProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto s = state.copyState();
-    s.setProperty ("example", current.name, nullptr);
+    if (current.path.isEmpty())
+        s.setProperty ("example", current.name, nullptr);
+    else
+    {
+        nlohmann::json j { { "file", current.fileName.toStdString() }, { "path", current.path.toStdString() },
+                           { "kind", current.impulseResponse ? "impulse_response" : "recording" },
+                           { "edge_hz", current.network.edgeHz },
+                           { "network", roommatch::plugin::paramsToJson (current.network) } };
+        if (current.fineTuned)
+            j["fine_tuned"] = roommatch::plugin::paramsToJson (*current.fineTuned);
+        s.setProperty ("match", juce::String::fromUTF8 (j.dump().c_str()), nullptr);
+    }
     s.setProperty ("fineTune", fineTune, nullptr);
     if (const auto xml = s.createXml())
         copyXmlToBinary (*xml, dest);
@@ -195,9 +240,31 @@ void RoomMatchProcessor::setStateInformation (const void* data, int size)
         fineTune = s.getProperty ("fineTune", true);
         if (auto m = roommatch::plugin::loadExample (s.getProperty ("example").toString()))
             current = std::move (*m);
+        else if (s.hasProperty ("match"))
+        {
+            try
+            {
+                const auto j = nlohmann::json::parse (s.getProperty ("match").toString().toStdString());
+                roommatch::plugin::Match restored;
+                restored.fileName = juce::String::fromUTF8 (j.at ("file").get<std::string>().c_str());
+                restored.name = juce::File::createFileWithoutCheckingPath (restored.fileName).getFileNameWithoutExtension();
+                restored.path = juce::String::fromUTF8 (j.at ("path").get<std::string>().c_str());
+                restored.impulseResponse = j.at ("kind") == "impulse_response";
+                const double edge = j.at ("edge_hz");
+                restored.network = roommatch::plugin::paramsFromJson (j.at ("network"), edge);
+                if (j.contains ("fine_tuned"))
+                    restored.fineTuned = roommatch::plugin::paramsFromJson (j.at ("fine_tuned"), edge);
+                if (restored.impulseResponse)
+                    restored.notices.add ("Restored from the session: drop " + restored.fileName + " again to compare with it.");
+                current = std::move (restored);
+            }
+            catch (const std::exception&) {}   // a damaged session keeps the current match
+        }
         ++matchSerial;
+        ++version;
     }
     s.removeProperty ("example", nullptr);
+    s.removeProperty ("match", nullptr);
     s.removeProperty ("fineTune", nullptr);
     state.replaceState (s);
     updateEngine (true);

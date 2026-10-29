@@ -28,7 +28,7 @@ struct Controls
     double mix = 1.0;            // 0..1, From input only
     double outputDb = 0.0;       // -24..+12
 
-    bool operator== (const Controls&) const = default;
+    bool operator== (const Controls&) const;   // exact, member by member (defaulted in Controls.cpp)
 };
 
 /** The model's knobs after the controls: decay, bass and treble decay, size, diffusion, direct, early, late,

@@ -29,6 +29,10 @@ double moveAngle (double theta, double amount)
 }
 } // namespace
 
+// Defaulted here rather than in the header: hosts' warning flags (-Wfloat-equal) would flag it in every includer, and
+// the exact comparison is the point (it tells whether anything moved).
+bool Controls::operator== (const Controls&) const = default;
+
 Params applyControls (const Params& base, const Controls& c)
 {
     auto p = base;

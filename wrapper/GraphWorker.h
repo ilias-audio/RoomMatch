@@ -30,10 +30,11 @@ public:
     explicit GraphWorker (std::function<void (const Result&)> onResult);
     ~GraphWorker() override;
 
+    /** `reference` may be null (a voice recording): the graphs then show the reverb alone. */
     void request (const fdnb::Params&, std::shared_ptr<const std::vector<double>> reference, int serial);
 
     /** The same work on the calling thread, the reference included. */
-    static Result compute (const fdnb::Params&, const std::vector<double>& reference, int serial);
+    static Result compute (const fdnb::Params&, std::shared_ptr<const std::vector<double>> reference, int serial);
 
     /** The model bundle's calibration.iso_scale (roomnet-2026-10): the ISO analysis reads unit-energy responses at
         the training energy. It comes from the manifest once the estimator is wired in. */

@@ -182,7 +182,8 @@ void MainView::paintCard (juce::Graphics& g, juce::Rectangle<float> r)
     }
     inner.removeFromTop (10.0f);
 
-    drawButton (g, inner.removeFromTop (34.0f), "Match", accent, true);
+    matchHit = inner.removeFromTop (34.0f);
+    drawButton (g, matchHit, juce::String::fromUTF8 ("Match a file\xe2\x80\xa6"), accent, true);
     inner.removeFromTop (8.0f);
 
     // Fine-tune switch (impulse responses only) with its info icon.
@@ -253,6 +254,8 @@ void MainView::mouseDown (const juce::MouseEvent& e)
         onFineTuneChange (! model.fineTuneOn);
     else if (resetHit.contains (p) && onResetToMatch != nullptr)
         onResetToMatch();
+    else if (matchHit.contains (p) && onMatchButton != nullptr)
+        onMatchButton();
 }
 
 void MainView::paintStatus (juce::Graphics& g, juce::Rectangle<float> r)

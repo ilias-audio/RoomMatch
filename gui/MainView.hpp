@@ -26,6 +26,7 @@ public:
     /** The card's Fine-tune switch (impulse responses only) and its Reset button. */
     std::function<void (bool on)> onFineTuneChange;
     std::function<void()> onResetToMatch;
+    std::function<void()> onMatchButton;          // the card's button: choose a file to match
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -45,6 +46,6 @@ private:
     NumbersRow numbers;
     KnobStrip knobStrip;
     juce::Rectangle<int> headerArea, cardArea, statusArea;
-    juce::Rectangle<float> fineTuneHit, resetHit;     // laid out by paintCard
+    juce::Rectangle<float> fineTuneHit, resetHit, matchHit;     // laid out by paintCard
 };
 } // namespace roommatch::ui
