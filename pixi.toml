@@ -1,0 +1,18 @@
+# Linux toolchain for building and testing the core library on a cluster without system build tools.
+# Mac and Windows builds do not use pixi: see README.md.
+[workspace]
+name = "autoroommatch"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[dependencies]
+cmake = ">=3.28"
+ninja = "*"
+c-compiler = "*"
+cxx-compiler = "*"
+
+[tasks]
+configure = "cmake --preset linux-core"
+build = { cmd = "cmake --build --preset linux-core", depends-on = ["configure"] }
+test = { cmd = "ctest --preset linux-core", depends-on = ["build"] }

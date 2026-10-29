@@ -1,0 +1,39 @@
+cmake_minimum_required(VERSION 3.25)
+
+# Apple silicon only: ONNX Runtime >= 1.24 ships no x86_64 macOS build, and Xcode 27 runs on Apple silicon only.
+# These must be set before project(); the presets set them too.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
+endif()
+
+project(AutoRoomMatch VERSION 0.1.0 LANGUAGES C CXX)
+
+# The one rename point: hosts, bundles, the bundle id and the settings file all derive from it.
+set(PRODUCT_NAME "AutoRoomMatch" CACHE STRING "Product name shown in hosts")
+string(TOLOWER "${PRODUCT_NAME}" PRODUCT_ID)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(APPLE OR WIN32)
+    set(_rm_plugin_default ON)
+else()
+    set(_rm_plugin_default OFF)   # Linux builds the core and its tests only (no X11/ALSA headers needed)
+endif()
+option(RM_BUILD_PLUGIN "Build the JUCE plugin and standalone app" ${_rm_plugin_default})
+option(RM_BUILD_TESTS "Build the unit tests" ON)
+
+add_subdirectory(core)
+
+if(RM_BUILD_PLUGIN)
+    add_subdirectory(external/JUCE)
+    add_subdirectory(wrapper)
+endif()
+
+if(RM_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

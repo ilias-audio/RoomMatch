@@ -1,0 +1,50 @@
+# AutoRoomMatch
+
+A reverb plugin (VST3, AU) and standalone app that sets its own controls from a room recording. Load an impulse
+response, or a voice recorded in a room. A small neural network sets every control of an efficient algorithmic
+reverb (a feedback delay network). Adjust it with ordinary reverb controls, and watch its technical graphs.
+
+**Status:** pre-release, being built for a demo at DMRN+21 (11 December 2026). The current build is a smoke test:
+audio passes straight through.
+
+## Build on a Mac (Apple silicon, macOS 14+)
+
+You need:
+- Xcode, opened once;
+- `brew install cmake ninja`;
+- optionally, [pluginval](https://github.com/Tracktion/pluginval/releases) 1.0.4 in `/Applications`.
+
+```sh
+git clone <repo-url> AutoRoomMatch && cd AutoRoomMatch
+git submodule update --init --recursive
+tools/mac_check.sh          # builds, validates, writes check_report.txt
+```
+
+The script does three things:
+- builds with `cmake --preset mac && cmake --build --preset mac`;
+- installs the VST3 and AU into `~/Library/Audio/Plug-Ins/`;
+- leaves the standalone app in `build/mac/wrapper/RoomMatchPlugin_artefacts/Release/Standalone/`.
+
+To debug inside a host, use `cmake --preset mac-xcode` and open the Xcode project in `build/mac-xcode`.
+
+## Build and test the core on Linux
+
+`core/` is plain C++20 with no JUCE.
+- Its tests build with `pixi run test`; `pixi.toml` provides cmake, ninja and a compiler.
+- Without pixi: `cmake --preset linux-core && cmake --build --preset linux-core && ctest --preset linux-core`.
+
+## Layout
+
+| folder | contents |
+|---|---|
+| `core/` | engine, estimator, analysis and conditioning code (no JUCE) |
+| `wrapper/` | the JUCE plugin: processor and editor |
+| `tests/` | unit and parity tests (doctest) |
+| `tools/` | `mac_check.sh` (Mac build and validation report), `check_public.sh` (release hygiene) |
+| `external/` | JUCE (submodule) and vendored libraries |
+
+## Licence
+
+- Code: GNU AGPLv3 (see `LICENSE`).
+- Network weights: a separate non-commercial licence, shipped with them.
+- Third-party components: see `THIRD_PARTY.md`.
