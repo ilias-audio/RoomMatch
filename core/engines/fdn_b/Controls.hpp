@@ -14,7 +14,7 @@ struct Controls
     double decay = 1.0;          // x0.25..x4 on every band's decay time
     double bassDecay = 1.0;      // x0.5..x2, weights 1, 1, 0.5 on the 62.5, 125, 250 Hz bands
     double trebleDecay = 1.0;    // x0.25..x2, weights 0.5, 1, 1, 1 on the 2, 4, 8, 16 kHz bands
-    double size = 1.0;           // x0.5..x2: delay lengths, early onset and decay x u, room volume x u^3
+    double size = 1.0;           // x0.5..x2: delay lengths, early onset and decay x u, room volume x u^3 (Size kept in 0.33..3)
     double diffusion = 0.0;      // -1..+1: each angle moves toward no mixing (-) or full mixing (+)
     double width = 0.0;          // 0..1; 0 is the model exactly (mono)
     bool directMatched = true;   // the matched room's direct sound (true) or the host's dry signal with Mix
@@ -32,6 +32,7 @@ struct Controls
 };
 
 /** The model's knobs after the controls: decay, bass and treble decay, size, diffusion, direct, early, late,
-    low and high. Decay times are kept within [0.05, 20] s and tone commands within +/-15 dB. */
+    low and high. Decay times and Size are kept within what the engine realises (Params.hpp), tone commands within
+    +/-15 dB. */
 Params applyControls (const Params& base, const Controls&);
 } // namespace roommatch::fdnb

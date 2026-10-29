@@ -25,10 +25,10 @@ constexpr double kSizeSlew = 1.0 / 32.0;  // samples per sample on the longest l
 constexpr int kPredelayFade = 1024;       // 21 ms cross-fade between an old and a new pre-delay
 constexpr int kThiranFade = 64;           // cross-fade between the Lagrange read and a line's allpass
 constexpr int kThiranWarmup = 32;         // the allpass pole is at most 1/3 in magnitude: (1/3)^32 ~ 5e-16
-constexpr int kLineSize = 16384;          // > 4091 * kMaxSize + the Lagrange taps and the allpass warm-up
+constexpr int kLineSize = 16384;          // > 4091 * kMaxSize + the Lagrange taps (3 past the read) and the allpass warm-up
 constexpr int kInputSize = 16384;         // > 480 + kMaxExtraPredelay
 static_assert (kBlock % kControl == 0);
-static_assert (tables::kDelays48k[kLines - 1] * Processor::kMaxSize + 2 + kThiranWarmup + 1 < kLineSize);
+static_assert (tables::kDelays48k[kLines - 1] * Processor::kMaxSize + 3 + kThiranWarmup + 1 < kLineSize);
 static_assert (tables::kPredelayMax + Processor::kMaxExtraPredelay < kInputSize);
 static_assert (std::atomic<void*>::is_always_lock_free);
 
@@ -254,19 +254,21 @@ void Processor::setParams (const Params& given, const Options& options, double w
     set->sideGains = sideGains (p.outGains);
     set->rest = delayLengths (p, options.roundDelays);
 
-    // The FIRs are designed at unit direct gain: the gain is a smoothed scalar on the direct and early outputs (the
-    // early reflections' level is relative to it), so moving it needs no new design.
+    // The direct FIR is designed at unit gain, the gain a smoothed scalar on its output, so moving it needs no new
+    // design. The early reflections are designed at the target direct gain, as the offline render does: their level
+    // is set relative to it, and the Direct control moves both, so a Direct step leaves them unchanged. (Scaling them
+    // by the gliding gain instead made a -30 dB Direct step swell them by up to 29 dB for the length of the glide.)
     auto& d = *designs;
     const auto fresh = d.output == nullptr;
     auto unit = p;
     unit.direct = 1.0;
     if (fresh || p.directDamping != d.params.directDamping || p.directEqDb != d.params.directEqDb)
         d.direct = std::make_shared<const dsp::ConvolverFilter> (directFir (unit), kBlock);
-    if (fresh || p.erOnsetMs != d.params.erOnsetMs || p.erLevelDb != d.params.erLevelDb || p.erDecayMs != d.params.erDecayMs
-        || p.roomVolumeM3 != d.params.roomVolumeM3 || p.erDamping != d.params.erDamping)
+    if (fresh || p.direct != d.params.direct || p.erOnsetMs != d.params.erOnsetMs || p.erLevelDb != d.params.erLevelDb
+        || p.erDecayMs != d.params.erDecayMs || p.roomVolumeM3 != d.params.roomVolumeM3 || p.erDamping != d.params.erDamping)
     {
-        d.early = std::make_shared<const dsp::ConvolverFilter> (earlyFir (unit, 0), kBlock);
-        d.earlySide = std::make_shared<const dsp::ConvolverFilter> (earlyFir (unit, 1), kBlock);
+        d.early = std::make_shared<const dsp::ConvolverFilter> (earlyFir (p, 0), kBlock);
+        d.earlySide = std::make_shared<const dsp::ConvolverFilter> (earlyFir (p, 1), kBlock);
     }
     if (fresh || p.eq3Db != d.params.eq3Db || p.edgeHz != d.params.edgeHz)
         d.output = std::make_shared<const dsp::ConvolverFilter> (realtimeOutputFir (p), kBlock);
@@ -564,11 +566,10 @@ void Processor::processChunk (const float* in, float* outL, float* outR, int n) 
         }
         lineWrite = (lineWrite + 1) & (kLineSize - 1);
 
-        const auto g = now.direct;
-        const auto late = tone (toneMid, fMid * kOutScale + g * yEarly[j]);
-        const auto lateSide = tone (toneSide, fSide * kOutScale + g * yEarlySide[j]);
+        const auto late = tone (toneMid, fMid * kOutScale + yEarly[j]);
+        const auto lateSide = tone (toneSide, fSide * kOutScale + yEarlySide[j]);
         const auto r = 1.0 / std::sqrt (1.0 + now.width * now.width);
-        mid[j] = static_cast<float> (now.directPath * g * yDirect[j] + r * late);
+        mid[j] = static_cast<float> (now.directPath * now.direct * yDirect[j] + r * late);
         side[j] = static_cast<float> (now.width * r * lateSide);
     }
 
@@ -585,6 +586,12 @@ void Processor::processChunk (const float* in, float* outL, float* outR, int n) 
 void Processor::process (const float* in, float* outL, float* outR, int n) noexcept
 {
     const FlushToZero ftz;
+    if (maxChunk == 0)   // before prepare: no buffers yet
+    {
+        std::fill_n (outL, n, 0.0f);
+        std::fill_n (outR, n, 0.0f);
+        return;
+    }
     if (current == nullptr)
     {
         current = pending.exchange (nullptr, std::memory_order_acq_rel);
