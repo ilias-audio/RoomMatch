@@ -6,8 +6,9 @@
 | doctest | 2.4.11 | MIT | `external/doctest` (tests only) |
 | pocketfft (C++ header) | commit in `external/pocketfft/COMMIT` | BSD-3-Clause | `external/pocketfft` |
 | nlohmann/json | 3.11.3 | MIT | `external/nlohmann` |
+| ONNX Runtime | 1.31.0 | MIT | downloaded and hash-checked by `cmake/OnnxRuntime.cmake` (not in the repo); its library ships inside the plugin |
 
-Added as the work proceeds: ONNX Runtime (MIT), r8brain-free-src (MIT), Source Sans 3 (SIL Open Font
+Added as the work proceeds: r8brain-free-src (MIT), Source Sans 3 (SIL Open Font
 License), and the demo audio with its credits in `assets/CREDITS.md`. The test audio in
 `models/*/golden/` and `tests/golden/` is credited in the `CREDITS.md` next to it.
 
