@@ -69,8 +69,7 @@ TEST_CASE ("rt CPU: real-time factor at 48 kHz for blocks of 64 and 256, and the
     // The processor's five FIRs, for timing the convolvers alone on the same inputs.
     auto unit = p;
     unit.direct = 1.0;
-    auto out = roommatch::fdnb::outputFir (p);
-    out.resize (roommatch::fdnb::kOutputTaps);
+    const auto out = roommatch::fdnb::realtimeOutputFir (p);
     const ConvolverFilter direct (roommatch::fdnb::directFir (unit)), early (roommatch::fdnb::earlyFir (unit, 0)),
         earlySide (roommatch::fdnb::earlyFir (unit, 1)), output (out);
 

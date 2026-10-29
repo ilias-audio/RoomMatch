@@ -141,6 +141,25 @@ bool settled (const std::array<double, N>& v, const std::array<double, N>& targe
 }
 } // namespace
 
+std::vector<double> realtimeOutputFir (const Params& p)
+{
+    auto h = outputFir (p);
+    double total = 0.0;
+    for (const auto v : h)
+        total += v * v;
+    // Drop taps from the end while what is dropped stays below -90 dB of the total.
+    auto n = h.size();
+    for (double dropped = 0.0; n > 0; --n)
+    {
+        dropped += h[n - 1] * h[n - 1];
+        if (dropped > 1e-9 * total)
+            break;
+    }
+    const auto block = static_cast<std::size_t> (kBlock);
+    h.resize (std::clamp ((n + block - 1) / block * block, block, static_cast<std::size_t> (kOutputTaps)));
+    return h;
+}
+
 struct Processor::Set
 {
     Params params;   // targets, clamped
@@ -247,11 +266,7 @@ void Processor::setParams (const Params& given, const Options& options, double w
         d.earlySide = std::make_shared<const dsp::ConvolverFilter> (earlyFir (unit, 1), kBlock);
     }
     if (fresh || p.eq3Db != d.params.eq3Db || p.edgeHz != d.params.edgeHz)
-    {
-        auto h = outputFir (p);
-        h.resize (kOutputTaps);
-        d.output = std::make_shared<const dsp::ConvolverFilter> (h, kBlock);
-    }
+        d.output = std::make_shared<const dsp::ConvolverFilter> (realtimeOutputFir (p), kBlock);
     d.params = p;
     set->direct = d.direct;
     set->early = d.early;

@@ -62,8 +62,7 @@ std::vector<double> offline (const Params& p, const Options& o, std::size_t leng
         off = std::max (off, std::abs (delta[i]));
     REQUIRE (off < 1e-12);   // a flat output stage is a unit impulse
 
-    auto h = roommatch::fdnb::outputFir (p);
-    h.resize (kOutputTaps);
+    const auto h = roommatch::fdnb::realtimeOutputFir (p);
     auto y = roommatch::dsp::convolve (roommatch::fdnb::renderImpulse (flat, o, static_cast<int> (length), false), h);
     y.resize (length);
     return y;
