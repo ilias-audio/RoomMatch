@@ -62,8 +62,10 @@ public:
     /** Hands a new set of parameters to the audio thread, designing the FIRs whose knobs changed (synchronously in
         this version). Values outside the ranges above are clamped; a set with a non-finite value is ignored.
         `width` is 0..1 (0: the model, the same signal on both outputs); `extraPredelaySamples` delays the early
-        reflections and the late reverb only. */
-    void setParams (const Params&, const Options&, double width, int extraPredelaySamples);
+        reflections and the late reverb only. `modelDirect` false fades out the model's direct sound (Direct mode
+        From input, where the host's dry signal takes its place) and keeps the early reflections, whose level
+        follows the direct gain. */
+    void setParams (const Params&, const Options&, double width, int extraPredelaySamples, bool modelDirect = true);
 
     /** Audio thread. `in` may be the same buffer as outL or outR; outL and outR must differ. Silence until the
         first parameters arrive. */
@@ -113,7 +115,7 @@ private:
     struct Smoothed
     {
         std::array<double, kLines> in {}, out {}, side {};
-        double direct = 0.0, width = 0.0, size = 1.0;
+        double direct = 0.0, directPath = 1.0, width = 0.0, size = 1.0;
         std::array<double, kBands> rt60 {};
         std::array<double, kSections> tone {};
         std::array<double, 3> diffusion {};

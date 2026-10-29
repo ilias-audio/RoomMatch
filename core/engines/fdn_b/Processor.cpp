@@ -165,6 +165,7 @@ struct Processor::Set
     Params params;   // targets, clamped
     Options options;
     double width = 0.0;
+    double directPath = 1.0;   // 1: the model's direct sound; 0: none (the host's dry signal takes its place)
     int predelay = 0, extraPredelay = 0;
     std::array<double, kLines> sideGains {};   // sigma_i c_i
     std::array<double, kLines> rest {};        // where each line settles: d0 * Size, rounded unless the allpass realises it
@@ -236,7 +237,8 @@ void Processor::prepare (int maxBlock)
     }
 }
 
-void Processor::setParams (const Params& given, const Options& options, double width, int extraPredelaySamples)
+void Processor::setParams (const Params& given, const Options& options, double width, int extraPredelaySamples,
+                           bool modelDirect)
 {
     if (! finite (given, width))
         return;
@@ -246,6 +248,7 @@ void Processor::setParams (const Params& given, const Options& options, double w
     const auto& p = set->params;
     set->options = options;
     set->width = std::clamp (width, 0.0, 1.0);
+    set->directPath = modelDirect ? 1.0 : 0.0;
     set->predelay = static_cast<int> (std::nearbyint (p.predelay));   // half to even, as the model
     set->extraPredelay = std::clamp (extraPredelaySamples, 0, kMaxExtraPredelay);
     set->sideGains = sideGains (p.outGains);
@@ -299,6 +302,7 @@ void Processor::apply (const Set& s, bool snap) noexcept
     now.out = p.outGains;
     now.side = s.sideGains;
     now.direct = p.direct;
+    now.directPath = s.directPath;
     now.width = s.width;
     now.rt60 = p.rt60;
     now.tone = p.toneDb;
@@ -361,12 +365,13 @@ void Processor::controlTick() noexcept
         redesign = true;
     }
     if (gainsMoving && settled (now.in, p.inGains) && settled (now.out, p.outGains) && settled (now.side, s.sideGains)
-        && near (now.direct, p.direct) && near (now.width, s.width))
+        && near (now.direct, p.direct) && near (now.directPath, s.directPath) && near (now.width, s.width))
     {
         now.in = p.inGains;
         now.out = p.outGains;
         now.side = s.sideGains;
         now.direct = p.direct;
+        now.directPath = s.directPath;
         now.width = s.width;
         gainsMoving = false;
     }
@@ -394,6 +399,7 @@ void Processor::stepGains() noexcept
         now.side[i] = s.sideGains[i] + (now.side[i] - s.sideGains[i]) * pole;
     }
     now.direct = p.direct + (now.direct - p.direct) * pole;
+    now.directPath = s.directPath + (now.directPath - s.directPath) * pole;
     now.width = s.width + (now.width - s.width) * pole;
 }
 
@@ -562,7 +568,7 @@ void Processor::processChunk (const float* in, float* outL, float* outR, int n) 
         const auto late = tone (toneMid, fMid * kOutScale + g * yEarly[j]);
         const auto lateSide = tone (toneSide, fSide * kOutScale + g * yEarlySide[j]);
         const auto r = 1.0 / std::sqrt (1.0 + now.width * now.width);
-        mid[j] = static_cast<float> (g * yDirect[j] + r * late);
+        mid[j] = static_cast<float> (now.directPath * g * yDirect[j] + r * late);
         side[j] = static_cast<float> (now.width * r * lateSide);
     }
 
