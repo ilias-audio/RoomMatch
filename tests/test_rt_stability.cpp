@@ -2,6 +2,7 @@
 // delays, and Size moving while audio runs.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <numbers>
@@ -62,6 +63,11 @@ std::vector<float> run (const std::vector<float>& x, const Params& p, const Opti
     }
     return left;
 }
+
+bool allFinite (const std::vector<float>& y)
+{
+    return std::all_of (y.begin(), y.end(), [] (float v) { return std::isfinite (v); });
+}
 } // namespace
 
 TEST_CASE ("C5a 10k random parameter sets, extremes included: every output is finite")
@@ -87,13 +93,13 @@ TEST_CASE ("C5a 10k random parameter sets, extremes included: every output is fi
         return v;
     };
 
-    // Ranges: the network's (gains in calibrated units) widened by the controls (Decay 0.05-20 s, Size 50-200 %,
-    // tone and EQ +-24 dB, width 0-100 %, pre-delay 0-250 ms); the stat early-reflection decay range is the wider one.
+    // Ranges: the network's (gains in calibrated units) widened by the controls (Decay 0.05-20 s, Size 0.33-3, tone
+    // and EQ +-24 dB, width 0-100 %, pre-delay 0-250 ms); the stat early-reflection decay range is the wider one.
     auto p = networkCase();
     Processor proc;
     proc.prepare (256);
     std::vector<float> x (256), left (256), right (256);
-    long bad = 0, sets = 0;
+    long bad = 0, sets = 0, held = 0, growing = 0;
     for (int k = 0; k < 10000; ++k)
     {
         p.inGains = direction();
@@ -106,7 +112,7 @@ TEST_CASE ("C5a 10k random parameter sets, extremes included: every output is fi
         for (auto& g : p.toneDb)
             g = pick (-24.0, 24.0);
         p.direct = pickLog (1e-3 * kCalibration, 10.0 * kCalibration);
-        p.size = pick (0.5, 2.0);
+        p.size = pick (Processor::kMinSize, Processor::kMaxSize);
         for (auto& a : p.diffusion)
             a = pick (-std::numbers::pi, std::numbers::pi);
         p.predelay = pick (0.0, 480.0);
@@ -127,25 +133,44 @@ TEST_CASE ("C5a 10k random parameter sets, extremes included: every output is fi
         Options o;
         o.roundDelays = u (rng) < 0.5;
         o.shelfGuard = u (rng) < 0.8;
+        // Every 100th set is held for 2 s from a fresh start, so it plays at its own values at once (the others glide
+        // toward theirs for one block): an impulse in, and its energy must not grow from 0.5-1 s to 1.5-2 s.
+        const auto hold = k % 100 == 99;
+        if (hold)
+            proc.prepare (256);
         proc.setParams (p, o, pick (0.0, 1.0), static_cast<int> (pick (0.0, 12000.0)));
         ++sets;
 
-        // Full-scale noise, an impulse or silence; every 1000th set is held for 2 s at its values.
-        const auto kind = k % 3;
+        // Full-scale noise, an impulse or silence.
+        const auto kind = hold ? 1 : k % 3;
         for (auto& v : x)
             v = kind == 0 ? static_cast<float> (2.0 * u (rng) - 1.0) : 0.0f;
         if (kind == 1)
             x[0] = 1.0f;
-        const auto blocks = k % 1000 == 999 ? 375 : 1;
-        for (int b = 0; b < blocks; ++b)
+        double first = 0.0, last = 0.0;
+        for (std::size_t b = 0; b < (hold ? 375u : 1u); ++b)
         {
             proc.process (x.data(), left.data(), right.data(), 256);
+            x[0] = 0.0f;
             for (std::size_t i = 0; i < left.size(); ++i)
+            {
                 bad += ! std::isfinite (left[i]) || ! std::isfinite (right[i]);
+                const auto t = b * 256 + i;
+                const auto e = static_cast<double> (left[i]) * left[i] + static_cast<double> (right[i]) * right[i];
+                first += t >= 24000 && t < 48000 ? e : 0.0;
+                last += t >= 72000 && t < 96000 ? e : 0.0;
+            }
+        }
+        if (hold)
+        {
+            ++held;
+            growing += ! (last <= 1.01 * first + 1e-20);   // NaN counts as growing
         }
     }
-    MESSAGE ("C5a: " << sets << " random sets, " << bad << " non-finite output samples");
+    MESSAGE ("C5a: " << sets << " random sets, " << bad << " non-finite output samples; " << held
+                     << " held sets, " << growing << " with energy growing");
     CHECK (bad == 0);
+    CHECK (growing == 0);
 }
 
 TEST_CASE ("C5b every band at 15.9 s with Size 0.5..0.67 for 60 s, shelf guard on: DC and 63 Hz keep decaying")
@@ -166,10 +191,12 @@ TEST_CASE ("C5b every band at 15.9 s with Size 0.5..0.67 for 60 s, shelf guard o
         std::vector<float> x (kBlockSize, 0.0f), left (kBlockSize), right (kBlockSize);
         x[0] = 1.0f;
         std::vector<double> eDc (kSeconds * 48000 / kWindow, 0.0), eBand (eDc.size(), 0.0);
+        long nonFinite = 0;
         for (std::size_t i = 0; i < kSeconds * 48000; i += kBlockSize)
         {
             proc.process (x.data(), left.data(), right.data(), static_cast<int> (kBlockSize));
             x[0] = 0.0f;
+            nonFinite += ! allFinite (left);
             for (std::size_t j = 0; j < kBlockSize; ++j)
             {
                 const auto a = dc (left[j]), b = band (left[j]);
@@ -187,8 +214,12 @@ TEST_CASE ("C5b every band at 15.9 s with Size 0.5..0.67 for 60 s, shelf guard o
                              << "; 63 Hz octave " << rmtest::join (stepBand, 3));
         // Keeps decaying: every window at least 3 dB below the one before (the guard bounds DC at a third of the
         // 62.5 Hz band's rate, 6.3 dB per window; the band itself is set to 18.9 dB per window).
-        CHECK (*std::max_element (stepDc.begin(), stepDc.end()) < -3.0);
-        CHECK (*std::max_element (stepBand.begin(), stepBand.end()) < -3.0);
+        REQUIRE (nonFinite == 0);
+        const auto decaying = [] (const std::vector<double>& steps) {
+            return std::all_of (steps.begin(), steps.end(), [] (double d) { return d < -3.0; });   // false on NaN
+        };
+        CHECK (decaying (stepDc));
+        CHECK (decaying (stepBand));
     }
 }
 
@@ -228,6 +259,8 @@ TEST_CASE ("C5c Size swept while running: no step above -60 dBFS; the 8 kHz octa
             q.size = sizeAt (i);
             proc.setParams (q, o, 0.0, 0);
         });
+        REQUIRE (allFinite (statik));
+        REQUIRE (allFinite (swept));
         const auto hp = rmtest::butterworth (12000.0, 8, true);
         const auto peak = [&] (const std::vector<float>& y) {
             double m = 0.0;
@@ -267,6 +300,9 @@ TEST_CASE ("C5c Size swept while running: no step above -60 dBFS; the 8 kHz octa
             q.size = sweepAt (i);
             proc.setParams (q, o, 0.0, 0);
         });
+        REQUIRE (allFinite (y));
+        for (const auto& st : statics)
+            REQUIRE (allFinite (st));
         for (const double fc : { 1000.0, 4000.0, 8000.0 })
         {
             const auto band = octaveBand (fc);

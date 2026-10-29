@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "dsp/Fft.hpp"
+#include "engines/fdn_b/Controls.hpp"
 #include "engines/fdn_b/Design.hpp"
 #include "engines/fdn_b/Processor.hpp"
 #include "engines/fdn_b/Render.hpp"
@@ -90,7 +91,7 @@ TEST_CASE ("output FIR truncation: the energy past kOutputTaps is below -90 dB")
             designs.emplace_back ("alternating " + std::string (sign > 0 ? "+12/-12" : "-12/+12") + " dB, edge "
                                       + std::to_string (static_cast<int> (edge)) + " Hz",
                                   alternatingEq (sign, edge));
-    REQUIRE (designs.size() > 6);
+    REQUIRE (designs.size() > 28);   // the 28 alternating EQs and at least one golden case
 
     double worst = -std::numeric_limits<double>::infinity();
     std::size_t longest = 0;
@@ -289,4 +290,52 @@ TEST_CASE ("Direct mode From input: without the model's direct sound, the respon
     MESSAGE ("From input: (with - without the model's direct sound) vs the direct path, rel L2 " << err);
     CHECK (err <= 1e-5);
     CHECK (without.left == without.right);
+}
+
+TEST_CASE ("a Direct step through the controls moves only the direct sound: early reflections and late reverb stay")
+{
+    // Without the model's direct sound the output is the early reflections and the late reverb alone, so a run that
+    // steps Direct by -30 dB (the controls compensate the early level) must equal a run that stays. Scaling the early
+    // reflections by the gliding direct gain made them swell by up to 29 dB here.
+    const auto p = rmtest::paramsFrom (rmtest::readCase (rmtest::engineCases().at (0)));
+    roommatch::fdnb::Controls c;
+    c.directDb = -30.0;
+    const auto q = roommatch::fdnb::applyControls (p, c);
+    const Options o;
+    const std::size_t n = 188 * 256;
+    const auto x = rmtest::toFloat (rmtest::uniformNoise (n, 71, 0.5));
+    Processor stays, steps;
+    stays.prepare (256);
+    steps.prepare (256);
+    stays.setParams (p, o, 0.0, 0, false);
+    steps.setParams (p, o, 0.0, 0, false);
+    std::vector<float> a (n), b (n), right (n);
+    for (std::size_t i = 0; i < n; i += 256)
+    {
+        if (i == 10 * 256)
+            steps.setParams (q, o, 0.0, 0, false);
+        stays.process (x.data() + i, a.data() + i, right.data() + i, 256);
+        steps.process (x.data() + i, b.data() + i, right.data() + i, 256);
+    }
+    const auto err = rmtest::relL2 (b, a);
+    MESSAGE ("Direct -30 dB through the controls, model's direct sound off: rel L2 against no step " << err);
+    CHECK (err <= 1e-5);
+}
+
+TEST_CASE ("the extra pre-delay delays the early reflections and the late reverb, not the direct sound")
+{
+    const auto p = rmtest::paramsFrom (rmtest::readCase (rmtest::engineCases().at (0)));
+    const Options o;
+    const std::size_t n = kIrLength / 2, shift = 2400;   // 50 ms
+    const auto x = impulse (n);
+    auto dry = p;   // the direct sound alone: no late reverb, early reflections 120 dB down
+    dry.outGains = {};
+    dry.erLevelDb = -120.0;
+    const auto full = render (x, p, o), direct = render (x, dry, o), delayed = render (x, p, o, 0.0, static_cast<int> (shift));
+    std::vector<double> want (n);
+    for (std::size_t i = 0; i < n; ++i)
+        want[i] = direct.left[i] + (i >= shift ? static_cast<double> (full.left[i - shift]) - direct.left[i - shift] : 0.0);
+    const auto err = rmtest::relL2 (delayed.left, want);
+    MESSAGE ("extra pre-delay of " << shift << " samples: rel L2 against the direct sound + the rest shifted " << err);
+    CHECK (err <= 1e-5);
 }

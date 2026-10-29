@@ -12,6 +12,12 @@ inline constexpr int kThird = 31;      // third-octave EQ knots, 24.8 Hz .. 25.4
 inline constexpr double kFs = 48000.0; // the engine is defined at 48 kHz
 inline constexpr int kIrLength = 192000;
 
+// What the engine realises, for the model's knobs after the engineer's controls: Size covers the Size control
+// (x0.5..x2) on the network's 0.67..1.49; decay times cover the Decay control (x0.25..x4) on 0.10..3.96 s, up to a
+// near-lossless 20 s.
+inline constexpr double kMinSize = 0.33, kMaxSize = 3.0;
+inline constexpr double kMinRt60 = 0.05, kMaxRt60 = 20.0;
+
 /** Every knob of the reverb, in the units of the model bundle's outputs (gains calibrated so a matched
     IR has about unit energy). Defaults are the network's neutral settings. */
 struct Params

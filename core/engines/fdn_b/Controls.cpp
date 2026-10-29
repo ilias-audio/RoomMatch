@@ -37,12 +37,12 @@ Params applyControls (const Params& base, const Controls& c)
     {
         const auto scale = c.decay * std::pow (c.bassDecay, bassWeights[k]) * std::pow (c.trebleDecay, trebleWeights[k]);
         if (scale != 1.0)
-            p.rt60[k] = std::clamp (base.rt60[k] * scale, 0.05, 20.0);
+            p.rt60[k] = std::clamp (base.rt60[k] * scale, kMinRt60, kMaxRt60);
     }
 
     if (c.size != 1.0)
     {
-        p.size = base.size * c.size;
+        p.size = std::clamp (base.size * c.size, kMinSize, kMaxSize);
         p.erOnsetMs = base.erOnsetMs * c.size;
         p.erDecayMs = base.erDecayMs * c.size;
         p.roomVolumeM3 = base.roomVolumeM3 * c.size * c.size * c.size;

@@ -45,8 +45,8 @@ std::vector<double> realtimeOutputFir (const Params&);
 class Processor
 {
 public:
-    static constexpr double kMinSize = 0.5, kMaxSize = 2.0;   // the Size control's range
-    static constexpr double kMinRt60 = 0.05, kMaxRt60 = 20.0; // the Decay control's clamp, seconds
+    static constexpr double kMinSize = fdnb::kMinSize, kMaxSize = fdnb::kMaxSize;      // see Params.hpp
+    static constexpr double kMinRt60 = fdnb::kMinRt60, kMaxRt60 = fdnb::kMaxRt60;      // seconds
     static constexpr int kMaxExtraPredelay = 12000;           // 250 ms, the Pre-delay control's range
 
     Processor();
