@@ -9,7 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include "MainView.hpp"
-#include "QuickAnalysis.hpp"
+#include "GraphData.hpp"
 #include "engines/fdn_b/Render.hpp"
 
 namespace
@@ -75,7 +75,15 @@ int main (int argc, char** argv)
 
     const std::string root = RM_SOURCE_DIR;
     const auto params = loadParams (root + "/tests/golden/engine/net_ir_r05/case.json");
-    const auto reference = loadFloats (root + "/models/roomnet-2026-10/golden/ir_r05.f32");
+    auto reference = loadFloats (root + "/models/roomnet-2026-10/golden/ir_r05.f32");
+    double energy = 0.0;
+    for (const auto v : reference)
+        energy += v * v;
+    for (auto& v : reference)
+        v /= std::sqrt (energy);     // unit energy, as the plugin keeps its references
+    nlohmann::json manifest;
+    std::ifstream (root + "/models/roomnet-2026-10/manifest.json") >> manifest;
+    const double isoScale = manifest.at ("calibration").at ("iso_scale");
     const auto match = roommatch::fdnb::renderImpulse (params, {}, static_cast<int> (reference.size()), false);
 
     roommatch::ui::ViewModel model;
@@ -93,7 +101,7 @@ int main (int argc, char** argv)
         longest = std::max (longest, params.rt60[k]);
     }
     model.displaySeconds = static_cast<float> (std::clamp (1.25 * longest + 0.2, 1.0, 8.0));
-    roommatch::ui::quick::analyse (reference, match, model);
+    roommatch::ui::fillGraphs (model, *roommatch::ui::analyseReference (reference, isoScale), match);
     model.statusLeft = juce::String::fromUTF8 ("Network: CPU, 9 ms   \xc2\xb7   Fine-tune off   \xc2\xb7   Room network, October 2026 (non-commercial)");
     model.statusRight = juce::String::fromUTF8 ("Host 48 kHz   \xc2\xb7   reverb 48 kHz   \xc2\xb7   latency 0 ms   \xc2\xb7   audio load 2 %");
 

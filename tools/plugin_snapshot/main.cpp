@@ -9,7 +9,8 @@
 #include "Parameters.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
-#include "QuickAnalysis.hpp"
+#include "GraphData.hpp"
+#include "GraphWorker.h"
 #include "dsp/Fft.hpp"
 #include "engines/fdn_b/Render.hpp"
 
@@ -135,11 +136,14 @@ int main (int argc, char** argv)
         const auto t1 = juce::Time::getMillisecondCounterHiRes();
         const auto ir = roommatch::fdnb::renderImpulse (processor.activeBase(), {}, static_cast<int> (reference.size()), false);
         const auto t2 = juce::Time::getMillisecondCounterHiRes();
-        roommatch::ui::ViewModel graphs;
-        roommatch::ui::quick::analyse (reference, ir, graphs);
+        const auto analysed = roommatch::ui::analyseReference (reference, roommatch::plugin::GraphWorker::kIsoScale);
         const auto t3 = juce::Time::getMillisecondCounterHiRes();
-        std::printf ("     %.1f s render: loop %.0f ms, whole render %.0f ms; stand-in analysis %.0f ms\n",
-                     static_cast<double> (loop.size()) / roommatch::fdnb::kFs, t1 - t0, t2 - t1, t3 - t2);
+        roommatch::ui::ViewModel graphs;
+        roommatch::ui::fillGraphs (graphs, *analysed, ir);
+        const auto t4 = juce::Time::getMillisecondCounterHiRes();
+        std::printf ("     %.1f s render: loop %.0f ms, whole render %.0f ms; reference analysis %.0f ms (once per match), "
+                     "the render's graphs %.0f ms\n",
+                     static_cast<double> (loop.size()) / roommatch::fdnb::kFs, t1 - t0, t2 - t1, t3 - t2, t4 - t3);
     }
 
     {

@@ -16,6 +16,6 @@ target_sources(roommatch_gui INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Charts.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Controls.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/MainView.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/QuickAnalysis.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/GraphData.cpp)
 target_include_directories(roommatch_gui INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(roommatch_gui INTERFACE roommatch_gui_assets roommatch_core)
