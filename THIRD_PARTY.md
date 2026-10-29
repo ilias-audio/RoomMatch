@@ -5,6 +5,7 @@
 | JUCE | 9.0.4 | AGPLv3, or a commercial JUCE licence | `external/JUCE` (git submodule) |
 | doctest | 2.4.11 | MIT | `external/doctest` (tests only) |
 | pocketfft (C++ header) | commit in `external/pocketfft/COMMIT` | BSD-3-Clause | `external/pocketfft` |
+| pffft (Julien Pommier, from FFTPACK) | commit in `external/pffft/COMMIT` | FFTPACK licence (BSD-style), `external/pffft/LICENSE.txt` | `external/pffft` |
 | nlohmann/json | 3.11.3 | MIT | `external/nlohmann` |
 | Source Sans 3 | 3.052 | SIL Open Font License 1.1 | `assets/fonts` (embedded in the binary) |
 | Example room audio | | CC BY 4.0 | `assets/examples` (embedded; credits in `assets/examples/CREDITS.md`) |
