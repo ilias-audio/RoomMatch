@@ -1,0 +1,366 @@
+{
+ "schema": 1,
+ "bundle": {
+  "id": "roomnet-2026-10",
+  "name": "Room network, October 2026",
+  "licence": "CC BY-NC 4.0 (weights), see WEIGHTS-LICENSE.md",
+  "created": "2026-10-29"
+ },
+ "engine": {
+  "id": "fdn-b",
+  "major": 1,
+  "tables_sha256": "f63d206de0fc2dee5913ecf467f4556568852e36ee950081dcedca985e14b39d"
+ },
+ "graph": {
+  "file": "estimator.onnx",
+  "sha256": "35a62f36f871102ade9478041e2c5679c1f556ea2e2656053fa4e5db9fcb91ae",
+  "opset": 17,
+  "onnxruntime": "1.31.0",
+  "inputs": {
+   "audio": {
+    "shape": [
+     "K",
+     192000
+    ],
+    "fs": 48000,
+    "k_max": 8,
+    "about": "4 s windows at any level; the graph normalises each one"
+   },
+   "mode": {
+    "shape": [
+     1
+    ],
+    "values": {
+     "impulse_response": 0.0,
+     "recording": 1.0
+    }
+   }
+  },
+  "outputs": {
+   "in_gains": {
+    "shape": [
+     1,
+     8
+    ],
+    "unit": "unit-norm vector",
+    "about": "input gains of the 8 lines"
+   },
+   "out_gains": {
+    "shape": [
+     1,
+     8
+    ],
+    "unit": "linear",
+    "about": "output gains (calibrated); |c| is the late level",
+    "norm_range": [
+     0.3823629044120167,
+     154.2562052033179
+    ]
+   },
+   "rt60": {
+    "shape": [
+     1,
+     9
+    ],
+    "unit": "s",
+    "bands_hz": [
+     62.5,
+     125.0,
+     250.0,
+     500.0,
+     1000.0,
+     2000.0,
+     4000.0,
+     8000.0,
+     16000.0
+    ],
+    "range": [
+     0.10092,
+     3.964
+    ]
+   },
+   "tone_db": {
+    "shape": [
+     1,
+     11
+    ],
+    "unit": "dB",
+    "sections_hz": [
+     44.194173824159215,
+     62.5,
+     125.0,
+     250.0,
+     500.0,
+     1000.0,
+     2000.0,
+     4000.0,
+     8000.0,
+     16000.0,
+     22627.41699796952
+    ],
+    "range": [
+     -12,
+     12
+    ]
+   },
+   "direct": {
+    "shape": [
+     1
+    ],
+    "unit": "linear",
+    "range": [
+     0.007679964234624838,
+     76.79964234624838
+    ],
+    "about": "direct gain (calibrated)"
+   },
+   "size": {
+    "shape": [
+     1
+    ],
+    "unit": "x delays",
+    "range": [
+     0.6703200460356393,
+     1.4918246976412703
+    ]
+   },
+   "diffusion": {
+    "shape": [
+     1,
+     3
+    ],
+    "unit": "rad",
+    "about": "Kronecker angles; pi/4 = Hadamard"
+   },
+   "predelay": {
+    "shape": [
+     1
+    ],
+    "unit": "samples at 48 kHz",
+    "range": [
+     0,
+     480
+    ]
+   },
+   "direct_damping": {
+    "shape": [
+     1
+    ],
+    "unit": "one-pole coefficient",
+    "range": [
+     0,
+     0.9
+    ]
+   },
+   "direct_eq_db": {
+    "shape": [
+     1,
+     31
+    ],
+    "unit": "dB",
+    "knots_hz": [
+     24.803141437003124,
+     31.25,
+     39.37253280921478,
+     49.60628287400625,
+     62.5,
+     78.74506561842958,
+     99.21256574801247,
+     125.0,
+     157.49013123685916,
+     198.42513149602493,
+     250.0,
+     314.9802624737183,
+     396.8502629920499,
+     500.0,
+     629.9605249474366,
+     793.7005259840998,
+     1000.0,
+     1259.9210498948732,
+     1587.4010519681995,
+     2000.0,
+     2519.8420997897465,
+     3174.8021039363994,
+     4000.0,
+     5039.684199579493,
+     6349.604207872798,
+     8000.0,
+     10079.368399158986,
+     12699.208415745596,
+     16000.0,
+     20158.73679831797,
+     25398.4168314912
+    ],
+    "range": [
+     -12,
+     12
+    ]
+   },
+   "er_onset_ms": {
+    "shape": [
+     1
+    ],
+    "unit": "ms after the direct sound",
+    "range": [
+     1,
+     10
+    ]
+   },
+   "er_level_db": {
+    "shape": [
+     1
+    ],
+    "unit": "dB re direct gain squared",
+    "range": [
+     -30,
+     10
+    ]
+   },
+   "er_decay_ms": {
+    "shape": [
+     1
+    ],
+    "unit": "ms (60 dB)",
+    "range": [
+     9.035826357366064,
+     99.60350768209642
+    ]
+   },
+   "room_volume_m3": {
+    "shape": [
+     1
+    ],
+    "unit": "m^3",
+    "range": [
+     9.95741367357279,
+     4017.1073846375334
+    ]
+   },
+   "er_damping": {
+    "shape": [
+     1
+    ],
+    "unit": "one-pole coefficient",
+    "range": [
+     0,
+     0.95
+    ]
+   },
+   "eq3_db": {
+    "shape": [
+     1,
+     31
+    ],
+    "unit": "dB",
+    "knots_hz": [
+     24.803141437003124,
+     31.25,
+     39.37253280921478,
+     49.60628287400625,
+     62.5,
+     78.74506561842958,
+     99.21256574801247,
+     125.0,
+     157.49013123685916,
+     198.42513149602493,
+     250.0,
+     314.9802624737183,
+     396.8502629920499,
+     500.0,
+     629.9605249474366,
+     793.7005259840998,
+     1000.0,
+     1259.9210498948732,
+     1587.4010519681995,
+     2000.0,
+     2519.8420997897465,
+     3174.8021039363994,
+     4000.0,
+     5039.684199579493,
+     6349.604207872798,
+     8000.0,
+     10079.368399158986,
+     12699.208415745596,
+     16000.0,
+     20158.73679831797,
+     25398.4168314912
+    ],
+    "range": [
+     -12,
+     12
+    ]
+   }
+  },
+  "aux": {
+   "embedding": {
+    "shape": [
+     "K",
+     256
+    ]
+   },
+   "raw": {
+    "shape": [
+     1,
+     111
+    ]
+   }
+  }
+ },
+ "modes": {
+  "impulse_response": {
+   "conditioning": "ir_onset_v1",
+   "band_edge": "cliff_edge_v1",
+   "finetune": "finetune_v1"
+  },
+  "recording": {
+   "conditioning": "speech_windows_v1",
+   "band_edge": "none",
+   "k_max": 8,
+   "min_active_s": 3.0
+  }
+ },
+ "calibration": {
+  "gain": 7.679964234624838,
+  "iso_scale": 0.1302089397098409,
+  "about": "outputs are scaled so a matched IR has about unit energy; multiply a unit-energy IR by iso_scale before the ISO analysis (its thresholds are absolute)"
+ },
+ "finetune_bounds": {
+  "rt60_s": [
+   0.10092,
+   3.964
+  ],
+  "out_log_scale": [
+   -3.0,
+   3.0
+  ],
+  "eq_db": [
+   -11.5,
+   11.5
+  ],
+  "tone_db": [
+   -11.988,
+   11.988
+  ]
+ },
+ "golden": "golden/cases.json",
+ "timing_ms_ort_cpu": {
+  "ir_r05": 41.59,
+  "ir_r08": 28.09,
+  "ir_r12": 27.72,
+  "voice_p261_r08": 27.67,
+  "voice_p227_r04_k3": 87.0,
+  "voice_p261_r07_k8": 235.32
+ },
+ "provenance": {
+  "checkpoint_sha256": "0b58c7f8d82e312351e3a0f61a0796b0469c35682e6d09269531c0948a99dcb0",
+  "epoch_index": 96,
+  "global_step": 242500,
+  "e_train": 0.016954367980360985,
+  "blind_obs_rms": 0.00024068824131973088,
+  "fdn2fdn_commit": "ad9a57699be5c413ce6254f310b519d94e7c0381",
+  "flamo_commit": "b27a21822a7042e3110679a0a20c46ca11cb96d7",
+  "torch": "2.6.0",
+  "onnx": "1.22.0",
+  "onnxruntime": "1.31.0"
+ }
+}
