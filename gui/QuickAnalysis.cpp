@@ -7,7 +7,7 @@
 
 #include "dsp/Fft.hpp"
 
-namespace roommatch::snapshot
+namespace roommatch::ui::quick
 {
 namespace
 {
@@ -188,7 +188,7 @@ juce::String fmt (double v, int digits, const char* unit)
 }
 } // namespace
 
-void analyse (const std::vector<double>& reference, const std::vector<double>& match, ui::ViewModel& m)
+void analyse (const std::vector<double>& reference, const std::vector<double>& match, ViewModel& m)
 {
     for (int k = 0; k < 8; ++k)
     {
@@ -242,4 +242,4 @@ void analyse (const std::vector<double>& reference, const std::vector<double>& m
         m.cardEnvelopeDb.push_back (static_cast<float> (20.0 * std::log10 (v / peak + 1e-12)));
     m.cardSeconds = static_cast<float> (reference.size() / fs);
 }
-} // namespace roommatch::snapshot
+} // namespace roommatch::ui::quick

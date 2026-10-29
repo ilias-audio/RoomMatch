@@ -30,7 +30,7 @@ float linY (float v, float lo, float hi, juce::Rectangle<float> a)
 
 juce::String hzLabel (float hz)
 {
-    return hz >= 1000.0f ? juce::String (hz / 1000.0f, hz >= 10000.0f || std::fmod (hz, 1000.0f) == 0.0f ? 0 : 1) + "k"
+    return hz >= 1000.0f ? juce::String (hz / 1000.0f, hz >= 10000.0f || juce::exactlyEqual (std::fmod (hz, 1000.0f), 0.0f) ? 0 : 1) + "k"
                          : juce::String (juce::roundToInt (hz));
 }
 

@@ -19,6 +19,7 @@ struct ViewModel
     Source source = Source::impulseResponse;
     Monitor monitor = Monitor::match;
     juce::String voiceName = "Voice F";
+    juce::String outputText = "0.0 dB";     // the Output control
 
     // Reference card: the loaded file's envelope (dB, evenly spaced over `cardSeconds`) and, for recordings,
     // the 4 s windows used (start seconds).

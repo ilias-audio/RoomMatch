@@ -20,10 +20,16 @@ public:
     ~MainView() override;
 
     void setModel (const ViewModel&);
+    const ViewModel& getModel() const noexcept { return model; }
     KnobStrip& knobs() noexcept { return knobStrip; }
+
+    /** The card's Fine-tune switch (impulse responses only) and its Reset button. */
+    std::function<void (bool on)> onFineTuneChange;
+    std::function<void()> onResetToMatch;
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     void paintHeader (juce::Graphics&, juce::Rectangle<float>);
@@ -39,5 +45,6 @@ private:
     NumbersRow numbers;
     KnobStrip knobStrip;
     juce::Rectangle<int> headerArea, cardArea, statusArea;
+    juce::Rectangle<float> fineTuneHit, resetHit;     // laid out by paintCard
 };
 } // namespace roommatch::ui
