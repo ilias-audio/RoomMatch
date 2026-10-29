@@ -9,8 +9,9 @@
 | nlohmann/json | 3.11.3 | MIT | `external/nlohmann` |
 | Source Sans 3 | 3.052 | SIL Open Font License 1.1 | `assets/fonts` (embedded in the binary) |
 | Example room audio | | CC BY 4.0 | `assets/examples` (embedded; credits in `assets/examples/CREDITS.md`) |
+| ONNX Runtime | 1.31.0 | MIT | downloaded and hash-checked by `cmake/OnnxRuntime.cmake` (not in the repo); its library ships inside the plugin |
 
-Added as the work proceeds: ONNX Runtime (MIT), r8brain-free-src (MIT), and more demo audio, credited next to it.
+Added as the work proceeds: r8brain-free-src (MIT), and more demo audio, credited next to it.
 The test audio in `models/*/golden/` and `tests/golden/` is credited in the `CREDITS.md` next to it.
 
 **JUCE:** this project uses JUCE under the AGPLv3, so anyone who receives a binary must also be able to get the
