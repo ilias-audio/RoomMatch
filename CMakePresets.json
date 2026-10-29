@@ -1,6 +1,10 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
   "configurePresets": [
     {
       "name": "mac",
@@ -13,14 +17,20 @@
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
         "RM_BUILD_PLUGIN": "ON"
       },
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
     },
     {
       "name": "mac-debug",
       "inherits": "mac",
       "displayName": "macOS, Apple silicon, Debug (Ninja)",
       "binaryDir": "${sourceDir}/build/mac-debug",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
     },
     {
       "name": "mac-xcode",
@@ -32,7 +42,11 @@
         "CMAKE_OSX_DEPLOYMENT_TARGET": "14.0",
         "RM_BUILD_PLUGIN": "ON"
       },
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
     },
     {
       "name": "win",
@@ -44,7 +58,11 @@
         "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>",
         "RM_BUILD_PLUGIN": "ON"
       },
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
     },
     {
       "name": "linux-core",
@@ -55,19 +73,81 @@
         "CMAKE_BUILD_TYPE": "Release",
         "RM_BUILD_PLUGIN": "OFF"
       },
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "linux-gui",
+      "displayName": "Linux, headless interface snapshots only (Apocrita, pixi env gui)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-gui",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "RM_BUILD_PLUGIN": "OFF",
+        "RM_BUILD_UI_SNAPSHOT": "ON",
+        "RM_BUILD_TESTS": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
     }
   ],
   "buildPresets": [
-    { "name": "mac", "configurePreset": "mac" },
-    { "name": "mac-debug", "configurePreset": "mac-debug" },
-    { "name": "mac-xcode", "configurePreset": "mac-xcode", "configuration": "Release" },
-    { "name": "win", "configurePreset": "win" },
-    { "name": "linux-core", "configurePreset": "linux-core" }
+    {
+      "name": "mac",
+      "configurePreset": "mac"
+    },
+    {
+      "name": "mac-debug",
+      "configurePreset": "mac-debug"
+    },
+    {
+      "name": "mac-xcode",
+      "configurePreset": "mac-xcode",
+      "configuration": "Release"
+    },
+    {
+      "name": "win",
+      "configurePreset": "win"
+    },
+    {
+      "name": "linux-core",
+      "configurePreset": "linux-core"
+    },
+    {
+      "name": "linux-gui",
+      "configurePreset": "linux-gui",
+      "targets": [
+        "ui_snapshot"
+      ]
+    }
   ],
   "testPresets": [
-    { "name": "mac", "configurePreset": "mac", "output": { "outputOnFailure": true } },
-    { "name": "win", "configurePreset": "win", "output": { "outputOnFailure": true } },
-    { "name": "linux-core", "configurePreset": "linux-core", "output": { "outputOnFailure": true } }
+    {
+      "name": "mac",
+      "configurePreset": "mac",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "win",
+      "configurePreset": "win",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-core",
+      "configurePreset": "linux-core",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
   ]
 }
