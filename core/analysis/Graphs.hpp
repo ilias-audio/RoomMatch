@@ -13,9 +13,11 @@ namespace roommatch::analysis
 {
 // ------------------------------------------------------------------ energy decay relief
 
-inline constexpr std::size_t kReliefFft = 4096;        // 11.7 Hz bins: rirdb's 2048 leaves the 1/12-octave bands
-inline constexpr std::size_t kReliefHop = 480;         // below 400 Hz empty, so the map is drawn per bin
-inline constexpr std::size_t kReliefMaxFrames = 400;   // 10 ms apart, so at most 4 s
+// rirdb sums 2048-point bins into 1/12 octaves, which leaves the bands below about 400 Hz without a bin; the plugin
+// draws the relief per bin on a log axis, from a 4096-point FFT (11.7 Hz bins).
+inline constexpr std::size_t kReliefFft = 4096;
+inline constexpr std::size_t kReliefHop = 480;         // 10 ms
+inline constexpr std::size_t kReliefMaxFrames = 400;   // 4 s
 
 struct Relief
 {
@@ -24,7 +26,7 @@ struct Relief
     std::size_t frames = 0;     // frame j starts at j * 10 ms
     std::vector<double> db;     // [bin * frames + frame]: dB re the map's maximum, NaN where masked
 
-    double hz (std::size_t bin) const { return static_cast<double> (firstBin + bin) * kFs / kReliefFft; }
+    double hz (std::size_t bin) const { return rfftHz (firstBin + bin, kReliefFft); }
 };
 
 /** rirdb's energy decay relief (Hann STFT from t = 0, zero-padded at the end; every bin's power integrated

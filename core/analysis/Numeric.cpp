@@ -107,24 +107,6 @@ std::vector<double> backwardCumsum (std::span<const double> y)
     return s;
 }
 
-std::size_t nanArgmax (std::span<const double> a)
-{
-    auto best = a.size();
-    for (std::size_t i = 0; i < a.size(); ++i)
-        if (! std::isnan (a[i]) && (best == a.size() || a[i] > a[best]))
-            best = i;
-    return best;
-}
-
-std::size_t nanArgmin (std::span<const double> a)
-{
-    auto best = a.size();
-    for (std::size_t i = 0; i < a.size(); ++i)
-        if (! std::isnan (a[i]) && (best == a.size() || a[i] < a[best]))
-            best = i;
-    return best;
-}
-
 std::size_t peakIndex (std::span<const double> x, std::size_t count)
 {
     std::size_t best = 0;
@@ -139,11 +121,7 @@ double rfftHz (std::size_t k, std::size_t n)
     return static_cast<double> (k) * (1.0 / (static_cast<double> (n) * (1.0 / kFs)));
 }
 
-double power (std::complex<double> z)
-{
-    const auto a = std::abs (z);
-    return a * a;
-}
+double power (std::complex<double> z) { return std::norm (z); }
 
 std::size_t searchBin (double edge, std::size_t n, std::size_t count)
 {

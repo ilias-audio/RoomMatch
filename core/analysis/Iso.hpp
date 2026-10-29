@@ -14,9 +14,9 @@
 // (the model bundle's iso_scale times a unit-energy response).
 namespace roommatch::analysis
 {
-inline constexpr int kOctaves = 8;                    // 63 Hz .. 8 kHz
-inline constexpr int kBroadband = kOctaves;           // band index of the 44.5 Hz - 11.3 kHz band-pass
-inline constexpr int kIsoBands = kOctaves + 1;
+inline constexpr std::size_t kOctaves = 8;            // 63 Hz .. 8 kHz
+inline constexpr std::size_t kBroadband = kOctaves;   // band index of the 44.5 Hz - 11.3 kHz band-pass
+inline constexpr std::size_t kIsoBands = kOctaves + 1;
 inline constexpr std::size_t kCurveStep = 48;         // decay curves are kept every 1 ms
 
 enum class DecayMode
@@ -75,8 +75,8 @@ std::vector<double> isoPrepare (std::span<const double> x);
 /** The analyser's broadband band-pass (4th-order Butterworth, 44.5 Hz - 11.3 kHz, causal). */
 std::vector<double> broadbandFilter (std::span<const double> x);
 
-/** The T30 regression of a normalised energy decay given in dB (pyrato's: the samples nearest -5 and -35 dB,
-    least squares between them), when the curve reaches -35 dB (and, for `beforeEnd`, does so before 95 % of
-    its length, as the analyser asks of a decay without a noise floor). */
-Line t30Regression (std::span<const double> edcDb, bool beforeEnd);
+/** A normalised energy decay as the graphs draw it: dB every kCurveStep samples, and the T30 regression (pyrato's:
+    the samples nearest -5 and -35 dB, least squares between them) when it reaches -35 dB, and does so before 95 %
+    of its length if it has no noise floor (`noFloor`), as the analyser asks. */
+DecayCurve decayCurve (std::span<const double> edc, bool noFloor);
 } // namespace roommatch::analysis

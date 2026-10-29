@@ -59,52 +59,61 @@ TEST_CASE ("analysis cost of a 4 s impulse response")
     using Clock = std::chrono::steady_clock;
     const auto ms = [] (Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli> (b - a).count(); };
     const auto all = golden::cases();
-    const auto& room = golden::find (all, "r12");       // St Paul's: 4 s, the longest decay
     const auto& render = golden::find (all, "net_ir_r05");
 
-    double iso = 1e9, graphs = 1e9, renderGraphs = 1e9, fineTune = 1e9;
-    for (int run = 0; run < 3; ++run)   // the best of three runs
+    // A reference as the plugin analyses it once per load (ISO numbers, then the graphs), and a render as the
+    // measured layer analyses it, against that reference. The best of three runs.
+    struct Cost
     {
-        const auto t0 = Clock::now();
-        const auto r = analyseIso (room.input);
-        const auto t1 = Clock::now();
-        const auto mask = octaveIntersections (r);
-        const auto relief = energyDecayRelief (room.input, room.input.size(), mask);
-        const auto power = powerResponse (room.input);
-        const auto colour = colourWindows (room.input, kReferencePeakSearch, lateWindowEnd (room.input, r));
-        const auto env = earlyEnvelope (room.input);
-        const auto t2 = Clock::now();
-        const auto ri = analyseIso (render.input);
-        const auto rr = energyDecayRelief (render.input, room.input.size());
-        const auto rp = powerResponse (render.input);
-        const auto rc = colourWindows (render.input, kRenderPeakSearch, lateWindowEnd (room.input, r));
-        const auto re = earlyEnvelope (render.input);
-        const auto curve = schroederCurve (render.input);
-        const auto t3 = Clock::now();
-        const double bandsHz[] { 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0 };
-        const auto t30 = schroederT30 (render.input, bandsHz);
-        const auto tone = lateToneCorrection (room.input, render.input, r.bands[kBroadband].intersectionS, 23000.0);
-        const auto t4 = Clock::now();
-        CHECK (relief.frames > 0);
-        CHECK (rr.frames > 0);
-        CHECK (! power.db.empty());
-        CHECK (! rp.db.empty());
-        CHECK (! colour.late.db.empty());
-        CHECK (! rc.late.db.empty());
-        CHECK (env[0] >= 0.0);
-        CHECK (re[0] >= 0.0);
-        CHECK (ri.analysed);
-        CHECK (! curve.db.empty());
-        CHECK (t30.size() == 7);
-        CHECK (std::isfinite (tone.levelDb));
-        iso = std::min (iso, ms (t0, t1));
-        graphs = std::min (graphs, ms (t1, t2));
-        renderGraphs = std::min (renderGraphs, ms (t2, t3));
-        fineTune = std::min (fineTune, ms (t3, t4));
+        double iso = 1e9, graphs = 1e9, render = 1e9;
+    };
+    const auto cost = [&] (const golden::Case& room) {
+        Cost c;
+        for (int run = 0; run < 3; ++run)
+        {
+            const auto t0 = Clock::now();
+            const auto r = analyseIso (room.input);
+            const auto t1 = Clock::now();
+            const auto lateEnd = lateWindowEnd (room.input, r);
+            const auto mask = octaveIntersections (r);
+            const auto relief = energyDecayRelief (room.input, room.input.size(), mask);
+            const auto power = powerResponse (room.input);
+            const auto colour = colourWindows (room.input, kReferencePeakSearch, lateEnd);
+            const auto env = earlyEnvelope (room.input);
+            const auto t2 = Clock::now();
+            const auto ri = analyseIso (render.input);
+            const auto rr = energyDecayRelief (render.input, room.input.size());
+            const auto rp = powerResponse (render.input);
+            const auto rc = colourWindows (render.input, kRenderPeakSearch, lateEnd);
+            const auto re = earlyEnvelope (render.input);
+            const auto curve = schroederCurve (render.input);
+            const auto t3 = Clock::now();
+            CHECK ((relief.frames > 0 && rr.frames > 0 && ! power.db.empty() && ! rp.db.empty()));
+            CHECK ((! colour.late.db.empty() && ! rc.late.db.empty() && env[0] >= 0.0 && re[0] >= 0.0));
+            CHECK ((ri.analysed && ! curve.db.empty()));
+            c.iso = std::min (c.iso, ms (t0, t1));
+            c.graphs = std::min (c.graphs, ms (t1, t2));
+            c.render = std::min (c.render, ms (t2, t3));
+        }
+        return c;
+    };
+    for (const auto* name : { "r12", "r05" })   // St Paul's (the longest decay), OK5 (a 0.5 s room)
+    {
+        const auto c = cost (golden::find (all, name));
+        MESSAGE ("4 s reference " << std::string (name) << ": ISO analysis " << c.iso << " ms + graph data " << c.graphs << " ms = "
+                                  << c.iso + c.graphs << " ms; a 4 s render against it, ISO and graph data " << c.render << " ms");
     }
-    MESSAGE ("4 s reference (St Paul's): ISO analysis " << iso << " ms + graph data " << graphs << " ms = " << iso + graphs
-                                                        << " ms; 4 s render, ISO and graph data " << renderGraphs
-                                                        << " ms; one fine-tune measurement (Schroeder T30, 7 bands, and the "
-                                                           "tone correction) "
-                                                        << fineTune << " ms");
+
+    // One measurement of the fine-tune: the decay pass's Schroeder T30, and a tone pass's correction.
+    const auto& room = golden::find (all, "r05");
+    const auto t0 = Clock::now();
+    const double bandsHz[] { 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0 };
+    const auto t30 = schroederT30 (render.input, bandsHz);
+    const auto t1 = Clock::now();
+    const auto tone = lateToneCorrection (room.input, render.input, 1.6, 23000.0);
+    const auto t2 = Clock::now();
+    CHECK (t30.size() == 7);
+    CHECK (std::isfinite (tone.levelDb));
+    MESSAGE ("fine-tune measurements of a 4 s render: Schroeder T30 (7 bands) " << ms (t0, t1) << " ms, tone correction "
+                                                                                << ms (t1, t2) << " ms");
 }
