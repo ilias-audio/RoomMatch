@@ -121,7 +121,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
 fdnb::Controls readControls (const juce::AudioProcessorValueTreeState& state)
 {
-    const auto v = [&state] (const char* id) { return static_cast<double> (state.getRawParameterValue (id)->load()); };
+    return ControlReader (state).read();
+}
+
+ControlReader::ControlReader (const juce::AudioProcessorValueTreeState& state)
+{
+    for (const auto* id : param::all)
+        raw.push_back (state.getRawParameterValue (id));
+}
+
+fdnb::Controls ControlReader::read() const noexcept
+{
+    const auto v = [this] (const char* id) {
+        for (std::size_t k = 0; k < std::size (param::all); ++k)
+            if (param::all[k] == id)     // the same constants: comparing the pointers is enough
+                return static_cast<double> (raw[k]->load());
+        return 0.0;
+    };
     fdnb::Controls c;
     c.predelayMs = v (param::predelay);
     c.decay = v (param::decay);

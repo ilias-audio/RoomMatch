@@ -2,6 +2,7 @@
 #include "PluginProcessor.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "Parameters.h"
 #include "roommatch/version.hpp"
@@ -69,10 +70,12 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
 {
     const auto controls = plugin::readControls (processor.parameters());
     const auto fineTune = processor.fineTuneActive();
-    if (! force && shownControls == controls && shownFineTune == fineTune)
+    const auto rate = processor.hostSampleRate();
+    if (! force && shownControls == controls && shownFineTune == fineTune && juce::exactlyEqual (shownRate, rate))
         return false;
     shownControls = controls;
     shownFineTune = fineTune;
+    shownRate = rate;
 
     const auto& match = processor.match();
     const auto& base = processor.activeBase();
@@ -115,7 +118,17 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
     model.cardInfo = "48 kHz   " + juce::String (seconds, 1) + " s   mono   "
                      + (base.edgeHz >= 20000.0 ? juce::String ("full bandwidth")
                                                : "band-limited at " + juce::String (base.edgeHz / 1000.0, 1) + " kHz");
-    model.notices = { "Preview build: audio passes through unchanged. The reverb engine connects next." };
+    model.notices.clear();
+    if (rate > 0.0 && std::abs (rate - roommatch::fdnb::kFs) > 1.0)
+    {
+        // Until resampling is added the engine runs at the host's rate, so its times scale by 48 kHz / rate.
+        const auto change = juce::roundToInt (100.0 * std::abs (roommatch::fdnb::kFs / rate - 1.0));
+        model.notices.add ("The host runs at " + juce::String (rate / 1000.0, 1) + " kHz. The reverb is made at 48 kHz and"
+                           + (rate < roommatch::fdnb::kFs ? " plays " + juce::String (change) + " % longer and lower"
+                                                          : " plays " + juce::String (change) + " % shorter and higher")
+                           + " until resampling is added: set the host to 48 kHz.");
+    }
+    model.notices.add ("Preview: loading files, Monitor and the dry-file player come next.");
     model.statusLeft = statusLeft();
     model.statusRight = statusRight();
     view.setModel (model);
