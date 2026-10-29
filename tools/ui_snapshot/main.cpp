@@ -101,7 +101,7 @@ int main (int argc, char** argv)
         longest = std::max (longest, params.rt60[k]);
     }
     model.displaySeconds = static_cast<float> (std::clamp (1.25 * longest + 0.2, 1.0, 8.0));
-    roommatch::ui::fillGraphs (model, *roommatch::ui::analyseReference (reference, isoScale), match);
+    roommatch::ui::fillGraphs (model, roommatch::ui::analyseReference (reference, isoScale).get(), match, isoScale);
     model.statusLeft = juce::String::fromUTF8 ("Network: CPU, 9 ms   \xc2\xb7   Fine-tune off   \xc2\xb7   Room network, October 2026 (non-commercial)");
     model.statusRight = juce::String::fromUTF8 ("Host 48 kHz   \xc2\xb7   reverb 48 kHz   \xc2\xb7   latency 0 ms   \xc2\xb7   audio load 2 %");
 

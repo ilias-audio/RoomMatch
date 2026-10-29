@@ -1,5 +1,7 @@
 #include "Match.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -85,6 +87,25 @@ nlohmann::json paramsToJson (const fdnb::Params& p)
              { "room_volume_m3", p.roomVolumeM3 }, { "er_damping", p.erDamping } };
 }
 
+std::vector<float> envelopeDb (const std::vector<double>& x)
+{
+    const auto frame = static_cast<std::size_t> (0.01 * fdnb::kFs);
+    std::vector<double> rms;
+    auto peak = 1e-30;
+    for (std::size_t i = 0; i + frame <= x.size(); i += frame)
+    {
+        auto e = 0.0;
+        for (auto j = i; j < i + frame; ++j)
+            e += x[j] * x[j];
+        rms.push_back (std::sqrt (e / static_cast<double> (frame)));
+        peak = std::max (peak, rms.back());
+    }
+    std::vector<float> out;
+    for (const auto v : rms)
+        out.push_back (static_cast<float> (20.0 * std::log10 (v / peak + 1e-12)));
+    return out;
+}
+
 juce::StringArray exampleNames()
 {
     juce::StringArray names;
@@ -124,6 +145,8 @@ std::optional<Match> loadExample (const juce::String& name)
                 std::memcpy (&v, raw + k * sizeof (float), sizeof (float));
                 (*reference)[k] = v;
             }
+            m.cardEnvelopeDb = envelopeDb (*reference);
+            m.cardSeconds = static_cast<float> (static_cast<double> (reference->size()) / fdnb::kFs);
             m.reference = std::move (reference);
             return m;
         }

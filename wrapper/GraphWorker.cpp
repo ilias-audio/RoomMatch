@@ -6,10 +6,11 @@ namespace roommatch::plugin
 {
 namespace
 {
-/** The reverb as the plugin plays it (delays rounded, shelf guard on), as long as the reference. */
-std::vector<double> render (const fdnb::Params& params, const std::vector<double>& reference)
+/** The reverb as the plugin plays it (delays rounded, shelf guard on), as long as the reference (4 s without one). */
+std::vector<double> render (const fdnb::Params& params, const std::vector<double>* reference)
 {
-    return fdnb::renderImpulse (params, {}, static_cast<int> (reference.size()), false);
+    const auto n = reference != nullptr ? static_cast<int> (reference->size()) : fdnb::kIrLength;
+    return fdnb::renderImpulse (params, {}, n, false);
 }
 } // namespace
 
@@ -36,12 +37,14 @@ void GraphWorker::request (const fdnb::Params& params, std::shared_ptr<const std
     notify();
 }
 
-GraphWorker::Result GraphWorker::compute (const fdnb::Params& params, const std::vector<double>& reference, int serial)
+GraphWorker::Result GraphWorker::compute (const fdnb::Params& params, std::shared_ptr<const std::vector<double>> reference,
+                                          int serial)
 {
     const auto start = juce::Time::getMillisecondCounterHiRes();
     Result r;
     r.serial = serial;
-    ui::fillGraphs (r.graphs, *ui::analyseReference (reference, kIsoScale), render (params, reference));
+    const auto analysed = reference != nullptr ? ui::analyseReference (*reference, kIsoScale) : nullptr;
+    ui::fillGraphs (r.graphs, analysed.get(), render (params, reference.get()), kIsoScale);
     r.milliseconds = juce::Time::getMillisecondCounterHiRes() - start;
     return r;
 }
@@ -63,12 +66,12 @@ void GraphWorker::run()
         const auto start = juce::Time::getMillisecondCounterHiRes();
         if (job->reference != analysedReference)
         {
-            referenceAnalysis = ui::analyseReference (*job->reference, kIsoScale);
+            referenceAnalysis = job->reference != nullptr ? ui::analyseReference (*job->reference, kIsoScale) : nullptr;
             analysedReference = job->reference;
         }
         Result result;
         result.serial = job->serial;
-        ui::fillGraphs (result.graphs, *referenceAnalysis, render (job->params, *job->reference));
+        ui::fillGraphs (result.graphs, referenceAnalysis.get(), render (job->params, job->reference.get()), kIsoScale);
         result.milliseconds = juce::Time::getMillisecondCounterHiRes() - start;
         {
             const std::scoped_lock hold (lock);
