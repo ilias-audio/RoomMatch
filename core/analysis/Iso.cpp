@@ -45,6 +45,15 @@ std::size_t noiseTail (std::size_t n)
     return std::max<std::size_t> (static_cast<std::size_t> (std::nearbyint (kNoiseTail * static_cast<double> (n))), 1);
 }
 
+/** k / fs for k < n: the time axes of pyrato's regressions and of the centre time's integral. */
+std::vector<double> sampleTimes (std::size_t n)
+{
+    std::vector<double> t (n);
+    for (std::size_t k = 0; k < n; ++k)
+        t[k] = static_cast<double> (k) / kFs;
+    return t;
+}
+
 /** rirdb preprocess.prepare for one channel. */
 std::optional<Prepared> prepare (std::span<const double> raw)
 {
@@ -135,10 +144,14 @@ bool tailStillDecaying (std::span<const double> e, std::span<const double> sm)
     const auto s = backwardCumsum (e);
     if (s[0] <= 0.0)
         return false;
-    std::size_t k10 = 0;
-    for (std::size_t k = 0; k < s.size() && k10 == 0; ++k)
-        if (10.0 * std::log10 (s[k] / s[0] + 1e-300) <= -10.0)
-            k10 = k;
+    // np.argmax(edc_db <= -10): the curve never rises, so a binary search finds the first such sample.
+    std::size_t lo = 0, hi = s.size();
+    while (lo < hi)
+        if (const auto mid = (lo + hi) / 2; 10.0 * std::log10 (s[mid] / s[0] + 1e-300) <= -10.0)
+            hi = mid;
+        else
+            lo = mid + 1;
+    const auto k10 = lo == s.size() ? 0 : lo;
     if (k10 == 0)
         return true;   // never falls by 10 dB: nothing to call a floor
     const auto earlyRate = -10.0 / (static_cast<double> (k10) / kFs);
@@ -147,37 +160,59 @@ bool tailStillDecaying (std::span<const double> e, std::span<const double> sm)
     return tailSlope (sm) <= 0.5 * earlyRate;
 }
 
-/** np.nanargmin(np.abs(level - db)). */
-std::size_t nearestLevel (std::span<const double> db, double level)
+/** 10 log10 of a normalised decay from its start to its first value at or below -35 dB (else to its last finite
+    value): a decay never rises, so the samples nearest every level a decay time reads lie in this head, and
+    numpy's scans of the whole curve find the same samples. */
+std::vector<double> headDb (std::span<const double> edc)
 {
-    auto best = db.size();
-    double bestDistance = 0.0;
-    for (std::size_t i = 0; i < db.size(); ++i)
-        if (const auto d = std::abs (level - db[i]); ! std::isnan (d) && (best == db.size() || d < bestDistance))
-        {
-            best = i;
-            bestDistance = d;
-        }
-    return best;
+    std::vector<double> db;
+    for (std::size_t k = 0; k < edc.size() && ! std::isnan (edc[k]); ++k)
+    {
+        db.push_back (10.0 * std::log10 (edc[k]));
+        if (db.back() <= -35.0)
+            break;
+    }
+    return db;
 }
 
-/** rirdb's guard (the curve reaches `lower`, before 95 % of its length for a decay without a noise floor),
-    then pyrato's reverberation_time_linear_regression over [upper, lower] dB. */
-std::optional<Line> regression (std::span<const double> db, double upper, double lower, bool beforeEnd)
+/** The decay in dB every kCurveStep samples, reusing the head's levels. */
+std::vector<double> gridDb (std::span<const double> edc, std::span<const double> head)
 {
-    const auto lowest = nanArgmin (db);
-    if (lowest == db.size() || ! (db[lowest] <= lower))
+    std::vector<double> out;
+    for (std::size_t k = 0; k < edc.size(); k += kCurveStep)
+        out.push_back (k < head.size() ? head[k] : 10.0 * std::log10 (edc[k]));
+    return out;
+}
+
+/** np.nanargmin(np.abs(level - db)) on a decay's head, which never rises: the nearest sample is the first one at
+    or below the level, or the last one above it taken at the start of its run of equal values (argmin keeps the
+    first of equals, and the earlier sample on a tie). */
+std::size_t nearestLevel (std::span<const double> db, double level)
+{
+    const auto below = static_cast<std::size_t> (std::partition_point (db.begin(), db.end(), [&] (double v) { return v > level; }) - db.begin());
+    if (below == 0)
+        return 0;
+    const auto last = db[below - 1];
+    const auto above = static_cast<std::size_t> (std::partition_point (db.begin(), db.end(), [&] (double v) { return v > last; }) - db.begin());
+    if (below == db.size())
+        return above;
+    return std::abs (level - db[above]) <= std::abs (level - db[below]) ? above : below;
+}
+
+/** rirdb's guard (the decay of `n` samples, given by its head, reaches `lower`, before 95 % of its length for a
+    decay without a noise floor), then pyrato's reverberation_time_linear_regression over [upper, lower] dB. */
+std::optional<Line> regression (std::span<const double> db, std::span<const double> times, std::size_t n, double upper,
+                                double lower, bool beforeEnd)
+{
+    if (db.empty() || ! (db.back() <= lower))   // the head ends at the curve's lowest value
         return std::nullopt;
     const auto iLower = nearestLevel (db, lower);
-    if (beforeEnd && ! (static_cast<double> (iLower) < 0.95 * static_cast<double> (db.size())))
+    if (beforeEnd && ! (static_cast<double> (iLower) < 0.95 * static_cast<double> (n)))
         return std::nullopt;
     const auto iUpper = nearestLevel (db, upper);
     if (iLower < iUpper)
         return Line { kNan, kNan };   // not reached for a monotone decay (pyrato would raise)
-    std::vector<double> t (iLower - iUpper);
-    for (std::size_t i = 0; i < t.size(); ++i)
-        t[i] = static_cast<double> (iUpper + i) / kFs;
-    return fitLine (t, db.subspan (iUpper, t.size()));
+    return fitLine (times.subspan (iUpper, iLower - iUpper), db.subspan (iUpper, iLower - iUpper));
 }
 
 struct Range
@@ -191,8 +226,9 @@ constexpr Range kRanges[] { { &IsoBand::edt, -0.1, -10.1, 20.0 },
                             { &IsoBand::t30, -5.0, -35.0, 45.0 },
                             { &IsoBand::ldt, -25.0, -35.0, 45.0 } };
 
-/** pyrato's clarity, definition and center_time on the normalised decay (energy._energy_ratios). */
-void energyRatios (IsoBand& band, std::span<const double> edc)
+/** pyrato's clarity, definition and center_time on the normalised decay (energy._energy_ratios); `times` holds
+    k / fs for every sample. */
+void energyRatios (IsoBand& band, std::span<const double> edc, std::span<const double> times)
 {
     // pyrato raises for a limit past the last sample; rirdb then leaves the band's remaining ratios unset.
     const auto end = static_cast<double> (edc.size() - 1) / kFs;
@@ -211,7 +247,7 @@ void energyRatios (IsoBand& band, std::span<const double> edc)
     std::vector<double> terms (edc.size() - 1);
     for (std::size_t i = 0; i + 1 < edc.size(); ++i)
     {
-        const auto d = static_cast<double> (i + 1) / kFs - static_cast<double> (i) / kFs;
+        const auto d = times[i + 1] - times[i];
         const auto y0 = std::isnan (edc[i]) ? 0.0 : edc[i], y1 = std::isnan (edc[i + 1]) ? 0.0 : edc[i + 1];
         terms[i] = d * (y1 + y0) / 2.0;
     }
@@ -221,8 +257,8 @@ void energyRatios (IsoBand& band, std::span<const double> edc)
     band.c50.valid = band.c80.valid = band.d50.valid = band.ts.valid = valid;
 }
 
-/** decay.analyze_decay and energy.energy_ratios for one band; `centreHz` 0 for the broadband band. */
-IsoBand analyseBand (std::span<const double> e, double centreHz, double noiseInit)
+/** decay.analyze_decay and energy.energy_ratios for one band; `centreHz` 0 for the broadband band, `times` k / fs. */
+IsoBand analyseBand (std::span<const double> e, double centreHz, double noiseInit, std::span<const double> times)
 {
     IsoBand band;
     band.centreHz = centreHz;
@@ -271,11 +307,9 @@ IsoBand analyseBand (std::span<const double> e, double centreHz, double noiseIni
         return band;
     }
 
-    std::vector<double> db (n);
-    for (std::size_t k = 0; k < n; ++k)
-        db[k] = 10.0 * std::log10 (edc[k]);
+    const auto head = headDb (edc);
     for (const auto& r : kRanges)
-        if (const auto line = regression (db, r.upper, r.lower, band.mode == DecayMode::schroederNoFloor))
+        if (const auto line = regression (head, times, n, r.upper, r.lower, band.mode == DecayMode::schroederNoFloor))
         {
             auto& m = band.*r.measure;
             m.value = -60.0 / line->slope;
@@ -284,11 +318,51 @@ IsoBand analyseBand (std::span<const double> e, double centreHz, double noiseIni
                 band.curve.t30Fit = *line;
         }
     band.tBest = band.t30.valid ? band.t30.value : band.t20.valid ? band.t20.value : kNan;
-    for (std::size_t k = 0; k < n; k += kCurveStep)
-        band.curve.db.push_back (db[k]);
+    band.curve.db = gridDb (edc, head);
 
-    energyRatios (band, edc);
+    energyRatios (band, edc, times);
     return band;
+}
+
+/** The eight octave band-passes run side by side, squared: each band does sosfilt's arithmetic (so it is bit
+    for bit the band filtered alone), and the CPU overlaps eight independent recursions instead of waiting on
+    one. */
+std::array<std::vector<double>, kOctaves> octaveEnergies (std::span<const double> x)
+{
+    constexpr std::size_t sections = 14, bands = kOctaves;
+    double c[sections][5][bands];   // b0 b1 b2 a1 a2, band last
+    double z1[sections][bands] {}, z2[sections][bands] {};
+    for (std::size_t s = 0; s < sections; ++s)
+        for (std::size_t b = 0; b < bands; ++b)
+        {
+            const auto& sos = tables::kOctaveSos[b][s];
+            c[s][0][b] = sos[0];
+            c[s][1][b] = sos[1];
+            c[s][2][b] = sos[2];
+            c[s][3][b] = sos[4];
+            c[s][4][b] = sos[5];
+        }
+
+    std::array<std::vector<double>, bands> e;
+    for (auto& v : e)
+        v.resize (x.size());
+    for (std::size_t n = 0; n < x.size(); ++n)
+    {
+        double v[bands];
+        for (std::size_t b = 0; b < bands; ++b)
+            v[b] = x[n];
+        for (std::size_t s = 0; s < sections; ++s)
+            for (std::size_t b = 0; b < bands; ++b)
+            {
+                const auto out = c[s][0][b] * v[b] + z1[s][b];
+                z1[s][b] = c[s][1][b] * v[b] - c[s][3][b] * out + z2[s][b];
+                z2[s][b] = c[s][2][b] * v[b] - c[s][4][b] * out;
+                v[b] = out;
+            }
+        for (std::size_t b = 0; b < bands; ++b)
+            e[b][n] = v[b] * v[b];
+    }
+    return e;
 }
 
 /** energy.drr: full band, ACE convention. */
@@ -332,9 +406,13 @@ std::vector<double> broadbandFilter (std::span<const double> x)
     return sosfilt (std::span<const double[6]> (tables::kBroadbandSos, 4), x);
 }
 
-Line t30Regression (std::span<const double> edcDb, bool beforeEnd)
+DecayCurve decayCurve (std::span<const double> edc, bool noFloor)
 {
-    return regression (edcDb, -5.0, -35.0, beforeEnd).value_or (Line { kNan, kNan });
+    const auto head = headDb (edc);
+    DecayCurve c;
+    c.t30Fit = regression (head, sampleTimes (head.size()), edc.size(), -5.0, -35.0, noFloor).value_or (Line { kNan, kNan });
+    c.db = gridDb (edc, head);
+    return c;
 }
 
 IsoResult analyseIso (std::span<const double> x)
@@ -349,13 +427,13 @@ IsoResult analyseIso (std::span<const double> x)
     r.noisePower = p->noisePower;
 
     const auto tail = noiseTail (p->x.size());
-    for (int b = 0; b < kIsoBands; ++b)
+    const auto octaves = octaveEnergies (p->x);
+    const auto broad = squares (broadbandFilter (p->x));
+    const auto times = sampleTimes (p->x.size());
+    for (std::size_t b = 0; b < kIsoBands; ++b)
     {
-        const auto y = b < kOctaves ? sosfilt (std::span<const double[6]> (tables::kOctaveSos[b], 14), p->x)
-                                    : broadbandFilter (p->x);
-        const auto e = squares (y);
-        r.bands[static_cast<std::size_t> (b)] =
-            analyseBand (e, b < kOctaves ? tables::kOctaveCentresHz[b] : 0.0, mean (std::span (e).last (tail)));
+        const std::span<const double> e = b < kOctaves ? std::span<const double> (octaves[b]) : std::span<const double> (broad);
+        r.bands[b] = analyseBand (e, b < kOctaves ? tables::kOctaveCentresHz[b] : 0.0, mean (e.last (tail)), times);
     }
     directToReverberant (r, p->x);
     return r;

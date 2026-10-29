@@ -21,7 +21,13 @@ constexpr double kBlocksPer10dB = 5.0;
 constexpr double kAboveNoiseDb = 10.0;
 constexpr double kRegressionRangeDb = 20.0;
 
-double db (double power) { return 10.0 * std::log10 (power); }
+double db (double p) { return 10.0 * std::log10 (p); }
+
+/** np.nanargmax of block means (never NaN): the first largest. */
+std::size_t firstMax (const std::vector<double>& m)
+{
+    return static_cast<std::size_t> (std::max_element (m.begin(), m.end()) - m.begin());
+}
 
 struct Blocks
 {
@@ -65,7 +71,7 @@ std::optional<LundebyFit> lundeby (std::span<const double> energy, double window
 
     // Preliminary regression, from the maximum to the last block above the noise + 10 dB. pyrato searches
     // m[start + 1 : -1] and adds `start` to the index in that slice, so its end sits one block early.
-    const auto start = nanArgmax (m);
+    const auto start = firstMax (m);
     const auto noiseDb = db (noisePower);
     auto stop = kNone;
     for (auto k = start + 1; k + 1 < m.size(); ++k)
@@ -88,7 +94,7 @@ std::optional<LundebyFit> lundeby (std::span<const double> energy, double window
     if (! second)
         return std::nullopt;
     const auto& m2 = second->mean;
-    const auto peak = nanArgmax (m2);
+    const auto peak = firstMax (m2);
     const auto tBlock = perBlock / kFs;
 
     double noise = kNan;
@@ -156,7 +162,7 @@ std::vector<double> lundebyDecay (std::span<const double> energy, const LundebyF
         edc[k] = acc + correction;
     }
 
-    const auto top = idx > 0 ? edc[nanArgmax (edc)] : kNan;
+    const auto top = idx > 0 ? edc[0] : kNan;   // np.nanmax: the curve never rises
     for (auto& v : edc)
         v /= top;
     return edc;

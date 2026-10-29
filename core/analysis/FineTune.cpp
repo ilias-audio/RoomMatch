@@ -6,6 +6,7 @@
 #include "analysis/Numeric.hpp"
 #include "dsp/Fft.hpp"
 #include "engines/fdn_b/tables/third_octave.inc"
+#include "pocketfft_hdronly.h"
 
 #if defined(__clang__)
 #pragma clang fp contract(off)   // round like the reference (see Numeric.cpp)
@@ -16,54 +17,70 @@ namespace roommatch::analysis
 std::vector<double> schroederT30 (std::span<const double> x, std::span<const double> bandsHz)
 {
     // Zero-padded to 2n: a band-pass rings, and without padding its tail wraps round and lifts the decay's end.
-    const auto n = x.size();
-    const auto spec = dsp::rfft ({ x.begin(), x.end() }, 2 * n);
-    std::vector<double> t (n);
-    for (std::size_t i = 0; i < n; ++i)
-        t[i] = static_cast<double> (i) / kFs;
+    const auto n = x.size(), m = 2 * n;
+    const auto spec = dsp::rfft ({ x.begin(), x.end() }, m);
+    const pocketfft::detail::pocketfft_r<double> plan (m);   // one inverse plan for every band (as dsp::irfft)
+    const auto eighth = [] (double r) { r *= r; r *= r; return r * r; };   // pow(r, 8) to a few ulps, far cheaper
 
-    std::vector<double> out;
+    std::vector<double> out, y (m);
     for (const auto fc : bandsHz)
     {
+        // the band's spectrum, packed as pocketfft's real transforms take it: [r0, r1, i1, .., r(m/2)]
         const auto lo = fc / std::pow (2.0, 0.5), hi = fc * std::pow (2.0, 0.5);
-        auto band = spec;
-        for (std::size_t k = 0; k < band.size(); ++k)
+        for (std::size_t k = 0; k < spec.size(); ++k)
         {
-            const auto f = std::max (rfftHz (k, 2 * n), 1e-3);
-            band[k] *= (1.0 / std::sqrt (1.0 + std::pow (lo / f, 8))) * (1.0 / std::sqrt (1.0 + std::pow (f / hi, 8)));
+            const auto f = std::max (rfftHz (k, m), 1e-3);
+            const auto v = spec[k] * ((1.0 / std::sqrt (1.0 + eighth (lo / f))) * (1.0 / std::sqrt (1.0 + eighth (f / hi))));
+            if (k == 0)
+                y[0] = v.real();
+            else if (k == m / 2)
+                y[m - 1] = v.real();
+            else
+            {
+                y[2 * k - 1] = v.real();
+                y[2 * k] = v.imag();
+            }
         }
-        const auto y = dsp::irfft (band, 2 * n);
+        plan.exec (y.data(), 1.0 / static_cast<double> (m), false);
 
-        std::vector<double> db (n);
+        std::vector<double> e (n);
         double acc = 0.0;
         for (auto i = n; i-- > 0;)
         {
             acc += y[i] * y[i];
-            db[i] = acc;
+            e[i] = acc;
         }
-        const auto e0 = std::max (db[0], 1e-30);
-        for (auto& v : db)
-            v = 10.0 * std::log10 (v / e0 + 1e-30);
 
         // Least squares over every sample in [-35, -5] dB (two crossing times are unstable when the direct
-        // sound dominates a band's first drop).
-        double count = 0.0, st = 0.0, sd = 0.0;
+        // sound dominates a band's first drop). The decay never rises, so those samples are one run from its
+        // start, and the levels are needed only until it passes -35 dB.
+        const auto e0 = std::max (e[0], 1e-30);
+        std::vector<double> t, db;
         for (std::size_t i = 0; i < n; ++i)
-            if (db[i] <= -5.0 && db[i] >= -35.0)
+        {
+            const auto level = 10.0 * std::log10 (e[i] / e0 + 1e-30);
+            if (level < -35.0)
+                break;
+            if (level <= -5.0)
             {
-                count += 1.0;
-                st += t[i];
-                sd += db[i];
+                t.push_back (static_cast<double> (i) / kFs);
+                db.push_back (level);
             }
-        count = std::max (count, 2.0);
+        }
+        const auto count = std::max (static_cast<double> (t.size()), 2.0);
+        double st = 0.0, sd = 0.0;
+        for (std::size_t i = 0; i < t.size(); ++i)
+        {
+            st += t[i];
+            sd += db[i];
+        }
         const auto tm = st / count, dm = sd / count;
         double cov = 0.0, var = 0.0;
-        for (std::size_t i = 0; i < n; ++i)
-            if (db[i] <= -5.0 && db[i] >= -35.0)
-            {
-                cov += (t[i] - tm) * (db[i] - dm);
-                var += (t[i] - tm) * (t[i] - tm);
-            }
+        for (std::size_t i = 0; i < t.size(); ++i)
+        {
+            cov += (t[i] - tm) * (db[i] - dm);
+            var += (t[i] - tm) * (t[i] - tm);
+        }
         const auto slope = cov / std::max (var, 1e-12);
         out.push_back (slope < 0.0 ? -60.0 / slope : kNan);
     }

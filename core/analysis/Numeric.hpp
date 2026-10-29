@@ -34,18 +34,14 @@ std::vector<double> sosfilt (std::span<const double[6]> sos, std::span<const dou
 /** For every k, the sum of y from k to the end, accumulated from the end (np.flip(np.cumsum(np.flip(y)))). */
 std::vector<double> backwardCumsum (std::span<const double> y);
 
-/** np.nanargmax / np.nanargmin: the first index of the largest / smallest value, NaN skipped; a.size() when
-    every value is NaN. */
-std::size_t nanArgmax (std::span<const double> a);
-std::size_t nanArgmin (std::span<const double> a);
-
 /** np.argmax(np.abs(x[:count])). */
 std::size_t peakIndex (std::span<const double> x, std::size_t count);
 
 /** np.fft.rfftfreq(n, 1 / fs)[k]. */
 double rfftHz (std::size_t k, std::size_t n);
 
-/** np.abs(z) ** 2: the hypotenuse, squared. */
+/** |z|^2 as re^2 + im^2. numpy forms it as a hypotenuse squared, which can differ in the last bit; hypot is
+    twenty times slower and the relief takes a million of them. */
 double power (std::complex<double> z);
 
 /** np.searchsorted(np.fft.rfftfreq(n, 1 / fs)[:count], edge): the first bin at or above `edge`. */

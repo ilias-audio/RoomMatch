@@ -42,14 +42,12 @@ TEST_CASE ("energy decay relief, power response, colour windows, envelope, curve
         CHECK (relief.frames == rj.at ("frames").get<std::size_t>());
         const auto sub = c.array ("relief_db_sub");
         const auto bStep = rj.at ("sub_bin_step").get<std::size_t>(), fStep = rj.at ("sub_frame_step").get<std::size_t>();
-        const auto subFrames = (relief.frames + fStep - 1) / fStep;
         std::size_t i = 0;
         for (std::size_t b = 0; b < relief.bins; b += bStep)
             for (std::size_t f = 0; f < relief.frames; f += fStep, ++i)
                 db.absolute (relief.db[b * relief.frames + f], sub.at (i),
                              c.name + " relief at " + std::to_string (relief.hz (b)) + " Hz, frame " + std::to_string (f));
         CHECK (i == sub.size());
-        CHECK (subFrames * ((relief.bins + bStep - 1) / bStep) == sub.size());
 
         // 1/24-octave power response
         const auto pr = powerResponse (c.input);

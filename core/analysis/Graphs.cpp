@@ -229,22 +229,17 @@ std::array<double, kEnvelopeFrames> envelopeDb (const std::array<double, kEnvelo
 
 DecayCurve schroederCurve (std::span<const double> x)
 {
-    DecayCurve curve;
     const auto prepared = isoPrepare (x);
     if (prepared.empty())
-        return curve;
-    const auto y = broadbandFilter (prepared);
-    std::vector<double> e (y.size());
-    for (std::size_t i = 0; i < y.size(); ++i)
-        e[i] = y[i] * y[i];
+        return {};
+    auto e = broadbandFilter (prepared);
+    for (auto& v : e)
+        v *= v;
     auto s = backwardCumsum (e);
     const auto s0 = s[0];
     for (auto& v : s)
-        v = 10.0 * std::log10 (v / s0);
-    for (std::size_t k = 0; k < s.size(); k += kCurveStep)
-        curve.db.push_back (s[k]);
-    curve.t30Fit = t30Regression (s, true);
-    return curve;
+        v /= s0;
+    return decayCurve (s, true);
 }
 
 // ------------------------------------------------------------------ numbers row
