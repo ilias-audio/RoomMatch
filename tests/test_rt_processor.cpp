@@ -28,11 +28,12 @@ struct Stereo
 };
 
 /** Runs `x` through a fresh processor in host blocks of `block` samples. */
-Stereo render (const std::vector<float>& x, const Params& p, const Options& o, double width = 0.0, int extra = 0, int block = 256)
+Stereo render (const std::vector<float>& x, const Params& p, const Options& o, double width = 0.0, int extra = 0, int block = 256,
+               bool modelDirect = true)
 {
     Processor proc;
     proc.prepare (block);
-    proc.setParams (p, o, width, extra);
+    proc.setParams (p, o, width, extra, modelDirect);
     Stereo y { std::vector<float> (x.size()), std::vector<float> (x.size()) };
     for (std::size_t i = 0; i < x.size(); i += static_cast<std::size_t> (block))
     {
@@ -265,4 +266,27 @@ TEST_CASE ("width: the mid keeps the direct sound and scales the reverb by 1/sqr
         CHECK (err <= 1e-5);
         CHECK (ss > 0.0);
     }
+}
+
+TEST_CASE ("Direct mode From input: without the model's direct sound, the response loses exactly its direct path")
+{
+    const auto p = rmtest::paramsFrom (rmtest::readCase (rmtest::engineCases().at (0)));
+    Options o;
+    const std::size_t n = kIrLength / 2;
+    const auto x = impulse (n);
+    const auto with = render (x, p, o), without = render (x, p, o, 0.0, 0, 256, false);
+
+    // The direct path: the direct FIR (with its gain) through the output FIR, after the model's pre-delay. The early
+    // reflections stay, although their level is set relative to the direct gain.
+    const auto path = roommatch::dsp::convolve (roommatch::fdnb::directFir (p), roommatch::fdnb::realtimeOutputFir (p));
+    const auto tau = static_cast<std::size_t> (std::nearbyint (p.predelay));
+    std::vector<double> lost (n), want (n, 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+        lost[i] = static_cast<double> (with.left[i]) - without.left[i];
+    for (std::size_t i = 0; i + tau < n && i < path.size(); ++i)
+        want[i + tau] = path[i];
+    const auto err = rmtest::relL2 (lost, want);
+    MESSAGE ("From input: (with - without the model's direct sound) vs the direct path, rel L2 " << err);
+    CHECK (err <= 1e-5);
+    CHECK (without.left == without.right);
 }
