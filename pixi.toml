@@ -16,3 +16,26 @@ cxx-compiler = "*"
 configure = "cmake --preset linux-core"
 build = { cmd = "cmake --build --preset linux-core", depends-on = ["configure"] }
 test = { cmd = "ctest --preset linux-core", depends-on = ["build"] }
+
+# The headless interface snapshot tool (tools/ui_snapshot): JUCE's graphics need X11, FreeType and
+# fontconfig headers, which the cluster lacks. Only this tool is built on Linux; no plugin formats.
+[feature.gui.dependencies]
+pkg-config = "*"
+xorg-libx11 = "*"
+xorg-libxext = "*"
+xorg-libxinerama = "*"
+xorg-libxrandr = "*"
+xorg-libxcursor = "*"
+xorg-libxrender = "*"
+xorg-libxi = "*"
+xorg-xorgproto = "*"
+freetype = "*"
+fontconfig = "*"
+expat = "*"
+
+[feature.gui.tasks]
+configure-gui = "cmake --preset linux-gui"
+build-gui = { cmd = "cmake --build --preset linux-gui", depends-on = ["configure-gui"] }
+
+[environments]
+gui = ["gui"]
