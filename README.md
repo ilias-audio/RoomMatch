@@ -36,7 +36,11 @@ To debug inside a host, use `cmake --preset mac-xcode` and open the Xcode projec
 
 The interface also builds on a headless Linux machine, for review without a Mac: `pixi run -e gui build-gui`
 builds `ui_snapshot` (the view from data files) and `plugin_snapshot` (the plugin's own processor and editor:
-checks audio pass-through, the match surviving a host-style reset and the saved state, then writes PNGs).
+checks the audio, the match surviving a host-style reset and the saved state, then writes PNGs).
+
+The first configure on any platform downloads this platform's ONNX Runtime 1.31.0 release (11-83 MB, checked
+against its SHA-256) into `~/.cache/autoroommatch`; set `RM_DEPS_DIR` to use another folder, for example one
+filled in advance on a machine with internet access.
 
 ## Layout
 
