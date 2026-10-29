@@ -4,6 +4,7 @@
 #include <cmath>
 #include <complex>
 #include <numbers>
+#include <stdexcept>
 
 #include "dsp/Fft.hpp"
 #include "pocketfft_hdronly.h"
@@ -84,6 +85,8 @@ Relief energyDecayRelief (std::span<const double> x, std::size_t length, std::sp
     for (auto& v : r.db)
         v = 10.0 * std::log10 (v / top);
 
+    if (! maskAfterS.empty() && maskAfterS.size() != kOctaves)
+        throw std::invalid_argument ("energyDecayRelief: the mask needs one time per octave, 63 Hz .. 8 kHz");
     if (! maskAfterS.empty())
         for (std::size_t b = 0; b < r.bins; ++b)
         {

@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
-// Clang contracts a * b + c into one fused multiply-add by default, which rounds differently from the
-// references (GCC in ISO mode, and MSVC, do not contract).
+// A fused multiply-add (a * b + c in one rounding) rounds differently from the references. Clang and GCC both
+// contract C++ by default wherever the target has the instruction (Apple silicon, aarch64, x86-64-v3); MSVC does
+// not. core/CMakeLists.txt builds the core with -ffp-contract=off; the pragma also covers code compiled outside it.
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif

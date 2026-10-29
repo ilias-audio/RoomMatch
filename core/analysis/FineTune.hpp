@@ -5,6 +5,7 @@
 #include <vector>
 
 // The two measurements the fine-tune's render-measure-correct passes make (FDN2FDN real_rir_eval.py), at 48 kHz.
+// On a worker thread: both allocate, and the T30 builds FFT plans.
 namespace roommatch::analysis
 {
 /** amortised_module.schroeder_t30 in double precision, for noise-free renders: per octave, a zero-phase
