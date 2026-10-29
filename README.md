@@ -33,6 +33,10 @@ To debug inside a host, use `cmake --preset mac-xcode` and open the Xcode projec
 - Its tests build with `pixi run test`; `pixi.toml` provides cmake, ninja and a compiler.
 - Without pixi: `cmake --preset linux-core && cmake --build --preset linux-core && ctest --preset linux-core`.
 
+The first configure on any platform downloads this platform's ONNX Runtime 1.31.0 release (11-83 MB, checked
+against its SHA-256) into `~/.cache/autoroommatch`; set `RM_DEPS_DIR` to use another folder, for example one
+filled in advance on a machine with internet access.
+
 ## Layout
 
 | folder | contents |
