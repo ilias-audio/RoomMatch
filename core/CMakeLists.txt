@@ -20,5 +20,8 @@ set_target_properties(roommatch_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     target_compile_options(roommatch_core PRIVATE /W4)
 else()
-    target_compile_options(roommatch_core PRIVATE -Wall -Wextra -Wpedantic)
+    # No fused multiply-adds: the analysis port matches numpy to the last bit (its noise-floor test reads the rounding
+    # of cumulative sums on noise-free renders), and an FMA changes those bits. GCC does not contract under
+    # -std=c++20; clang, as on the Mac, does by default.
+    target_compile_options(roommatch_core PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 endif()
