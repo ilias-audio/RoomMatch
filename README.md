@@ -4,9 +4,9 @@ A reverb plugin (VST3, AU) and standalone app that sets its own controls from a 
 response, or a voice recorded in a room. A small neural network sets every control of an efficient algorithmic
 reverb (a feedback delay network). Adjust it with ordinary reverb controls, and watch its technical graphs.
 
-**Status:** pre-release, being built for a demo at DMRN+21 (11 December 2026). The current build shows the
-interface on a built-in example room, with the reverb running in real time: the knobs are host parameters and the
-graphs follow them. Loading your own files (the network) comes next.
+**Status:** pre-release, being built for a demo at DMRN+21 (11 December 2026). The plugin opens on a built-in
+example room, with the reverb running in real time: the knobs are host parameters and the graphs follow them. Drop
+an impulse response or a voice recording on the window (or use "Match a file...") to match its room.
 
 ## Build on a Mac (Apple silicon, macOS 14+)
 
