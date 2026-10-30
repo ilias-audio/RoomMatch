@@ -33,6 +33,47 @@ The script does three things:
 
 To debug inside a host, use `cmake --preset mac-xcode` and open the Xcode project in `build/mac-xcode`.
 
+## Build on Windows (x64, Windows 10 or 11)
+
+Build natively, not in WSL: WSL builds Linux binaries, which Windows hosts cannot load.
+
+Install once:
+1. [Git for Windows](https://git-scm.com/download/win). Its credential manager signs you in to GitHub the first
+   time you clone.
+2. [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) (Community is free) or, without the editor,
+   "Build Tools for Visual Studio 2022". In the installer choose the **Desktop development with C++** workload, and
+   keep its "C++ CMake tools for Windows" component: it brings the MSVC compiler, the Windows SDK, CMake and Ninja.
+   Visual Studio Code is a different program and is not needed.
+3. Optionally, a host to test in ([REAPER](https://www.reaper.fm/download.php) runs VST3) and
+   [pluginval](https://github.com/Tracktion/pluginval/releases).
+
+Build:
+1. Clone to a short path outside WSL, for example `C:\dev\AutoRoomMatch`, then
+   `git submodule update --init --recursive`.
+2. Open **x64 Native Tools Command Prompt for VS 2022** from the Start menu, **as administrator**: each build
+   copies the VST3 into `C:\Program Files\Common Files\VST3`, which needs it. Without administrator rights that
+   last step fails; copy the VST3 there by hand instead.
+3. In that prompt:
+   ```bat
+   cd C:\dev\AutoRoomMatch
+   cmake --preset win
+   cmake --build --preset win
+   ctest --preset win
+   ```
+   The first configure downloads ONNX Runtime into `%USERPROFILE%\.cache\autoroommatch` (internet once).
+4. The VST3 and the standalone app are in `build\win\wrapper\RoomMatchPlugin_artefacts\Release\` (`VST3\`,
+   `Standalone\`). Windows has no AU.
+
+Test at 48 kHz: set the audio device to 48000 Hz (Windows sound settings, or the host's audio preferences; ASIO
+drivers set it there). The reverb is not resampled yet.
+
+Not done yet on Windows:
+- The plugin has not been built on Windows before; expect a first round of compiler fixes.
+- The Windows VST3 does not carry ONNX Runtime and the model inside it (the Mac bundle does). On the PC that built
+  it, matching finds them in the download cache and the source tree's `models\`; copied to another PC, the plugin
+  plays and its knobs work, but matching a new file says the network is unavailable.
+- `tools/mac_check.sh` is for the Mac; on Windows run the steps above, then pluginval on the VST3 if you have it.
+
 ## Build and test the core on Linux
 
 `core/` is plain C++20 with no JUCE.
