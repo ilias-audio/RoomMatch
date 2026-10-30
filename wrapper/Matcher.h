@@ -10,6 +10,8 @@
 #include <juce_events/juce_events.h>
 
 #include "Match.h"
+#include "conditioning/Detect.hpp"
+#include "conditioning/Input.hpp"
 
 namespace roommatch::estimator
 {
@@ -19,9 +21,9 @@ struct Bundle;
 
 namespace roommatch::plugin
 {
-/** Matches a dropped or opened file, off the message thread: decode, the impulse-response / recording guess, the
-    conditioning the network was trained on, the network, and for an impulse response the Fine-tune. A newer file
-    replaces one still waiting; the result arrives on the message thread. */
+/** Matches a dropped or opened file, off the message thread: decode, the impulse-response / recording guess (or the
+    engineer's choice), the conditioning the network was trained on, the network, and for an impulse response the
+    Fine-tune. A newer file replaces one still waiting; the result arrives on the message thread. */
 class Matcher final : private juce::Thread, private juce::AsyncUpdater
 {
 public:
@@ -34,24 +36,34 @@ public:
     explicit Matcher (std::function<void (const Outcome&)> onDone);
     ~Matcher() override;
 
-    void matchFile (const juce::File&);
+    /** `kind`: match the file as an impulse response or a recording, whatever the detector guesses. */
+    void matchFile (const juce::File&, std::optional<conditioning::Kind> kind = std::nullopt);
     bool busy() const noexcept { return working.load(); }
 
     /** The same work on the calling thread (tests and the headless tool). */
-    Outcome matchNow (const juce::File&);
+    Outcome matchNow (const juce::File&, std::optional<conditioning::Kind> kind = std::nullopt);
 
     /** The file types it reads. */
     static bool canRead (const juce::File&);
 
+    /** The first two channels and the first minute of a file, as decoded; `details` describes the file (rate,
+        channels, length). Throws std::runtime_error with a plain-words reason. Any thread. */
+    static conditioning::AudioFile decode (const juce::File&, juce::String& details, bool& truncated);
+
 private:
     void run() override;
     void handleAsyncUpdate() override;
-    Match work (const juce::File&);
+    Match work (const juce::File&, std::optional<conditioning::Kind>);
     estimator::Estimator& network();
 
     std::function<void (const Outcome&)> onDone;
     std::mutex lock;
-    std::optional<juce::File> pending;
+    struct Job
+    {
+        juce::File file;
+        std::optional<conditioning::Kind> kind;
+    };
+    std::optional<Job> pending;
     std::optional<Outcome> finished;
     std::atomic<bool> working { false };
 

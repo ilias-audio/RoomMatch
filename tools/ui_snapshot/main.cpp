@@ -89,8 +89,8 @@ int main (int argc, char** argv)
     roommatch::ui::ViewModel model;
     model.fileName = "Mermaid meeting room.wav";
     model.source = roommatch::ui::ViewModel::Source::impulseResponse;
-    model.monitor = roommatch::ui::ViewModel::Monitor::match;
-    model.voiceName = "Voice F (VCTK)";
+    model.transport.monitor = roommatch::ui::ViewModel::Monitor::match;
+    model.transport.sourceName = "Drums";
     model.cardNote = "Network only: matched in 9 ms";
     model.fineTuneOn = false;
     model.cardInfo = "48 kHz   4.0 s   mono   full bandwidth";

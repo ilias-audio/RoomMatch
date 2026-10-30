@@ -6,6 +6,8 @@
 #include <new>
 #include <vector>
 
+#include "audition/Player.hpp"
+#include "audition/ReferenceRoom.hpp"
 #include "dsp/Convolver.hpp"
 #include "engines/fdn_b/Processor.hpp"
 #include "test_rt_common.hpp"
@@ -72,7 +74,8 @@ void operator delete[] (void* p, const std::nothrow_t&) noexcept { release (p); 
 
 TEST_CASE ("R4 the counter sees allocations")
 {
-    CHECK (countAllocations ([] { delete new int (1); }) == 2);
+    // Through a volatile pointer: clang may otherwise elide a new / delete pair (allowed since C++14), and does at -O2.
+    CHECK (countAllocations ([] { int* volatile p = new int (1); delete p; }) == 2);
     CHECK (countAllocations ([] { std::vector<float> v (100); }) == 2);
 }
 
@@ -133,6 +136,49 @@ TEST_CASE ("R4 processor: process allocates nothing through hand-overs, FIR cros
             proc.setParams (p, o, (k % 3) * 0.5, (k % 4) * 100);
         }
         counted += countAllocations (block);
+    }
+    CHECK (counted == 0);
+}
+
+TEST_CASE ("R4 audition: the player and the reference room allocate nothing, through clip and response hand-overs")
+{
+    using roommatch::audition::Clip;
+    const auto clip = [] (unsigned seed, int channels) {
+        auto c = std::make_unique<Clip>();
+        for (int ch = 0; ch < channels; ++ch)
+            c->channels.push_back (rmtest::toFloat (rmtest::uniformNoise (5000, seed + static_cast<unsigned> (ch), 0.5)));
+        return c;
+    };
+    roommatch::audition::Player player;
+    player.prepare (44100.0);   // the interpolating path
+    player.setClip (clip (1, 1));
+    roommatch::audition::ReferenceRoom room;
+    room.setResponse (rmtest::toFloat (rmtest::uniformNoise (30000, 3, 0.1)));
+    room.prepare();
+
+    const auto x = rmtest::toFloat (rmtest::uniformNoise (256, 4, 0.5));
+    std::vector<float> left (256), right (256), gain (256), y (256);
+    long counted = 0;
+    player.play (true);
+    for (int block = 0; block < 200; ++block)
+    {
+        // The message thread's side, outside the count: new clips and responses, collected between callbacks.
+        if (block == 40)
+            player.setClip (clip (5, 2));
+        if (block == 60)
+            room.setResponse (rmtest::toFloat (rmtest::uniformNoise (9000, 6, 0.1)));
+        if (block == 120)
+            player.stop();
+        if (block == 140)
+            player.play (false);
+        counted += countAllocations ([&] {
+            player.render (left.data(), right.data(), gain.data(), 256);
+            room.process (x.data(), y.data(), 256);
+            if (block == 160)
+                room.reset();
+        });
+        player.collect();
+        room.collect();
     }
     CHECK (counted == 0);
 }

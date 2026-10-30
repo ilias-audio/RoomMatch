@@ -6,6 +6,7 @@
 #include <chrono>
 #include <vector>
 
+#include "audition/ReferenceRoom.hpp"
 #include "dsp/Convolver.hpp"
 #include "engines/fdn_b/Design.hpp"
 #include "engines/fdn_b/Processor.hpp"
@@ -114,4 +115,32 @@ TEST_CASE ("rt CPU: real-time factor at 48 kHz for blocks of 64 and 256, and the
                                   << 100.0 * convolvers.total / kSeconds << " % of a core = "
                                   << 100.0 * convolvers.total / engine.total << " % of the engine");
         }
+}
+
+TEST_CASE ("rt CPU: the Monitor's reference room with a 15 s response, blocks of 64 and 256" * doctest::skip())
+{
+    // The longest response the plugin keeps, decaying over 15 s, against the engine's own budget above.
+    constexpr double kSeconds = 20.0;
+    const auto samples = static_cast<std::size_t> (kSeconds * 48000.0);
+    const auto x = rmtest::toFloat (rmtest::uniformNoise (samples, 62, 0.1));
+    auto h = rmtest::uniformNoise (roommatch::audition::ReferenceRoom::kMaxTaps, 63, 0.1);
+    for (std::size_t i = 0; i < h.size(); ++i)
+        h[i] *= std::exp (-static_cast<double> (i) / 100000.0);
+    const auto response = rmtest::toFloat (h);
+
+    for (const int block : { 64, 256 })
+    {
+        std::vector<float> y (static_cast<std::size_t> (block));
+        const auto room = measure (samples, block, [&] {
+            auto r = std::make_unique<roommatch::audition::ReferenceRoom>();
+            r->setResponse (response);
+            r->prepare();
+            return r;
+        }, [&] (roommatch::audition::ReferenceRoom& r, std::size_t i) { r.process (x.data() + i, y.data(), block); });
+        const auto period = block / 48000.0;
+        MESSAGE ("reference room, 15 s, blocks of " << block << ": " << 100.0 * room.total / kSeconds
+                                                    << " % of a core; callbacks: 99.9th percentile " << 100.0 * room.p999 / period
+                                                    << " %, slowest " << 100.0 * room.worst / period << " % of the "
+                                                    << 1000.0 * period << " ms budget");
+    }
 }

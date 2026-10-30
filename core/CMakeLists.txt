@@ -1,11 +1,12 @@
-# The engine, estimator, analysis and conditioning code: plain C++20, no JUCE, so the code tested on Linux is
-# the code the plugin runs. Each module is a folder; its sources are picked up automatically.
+# The engine, estimator, analysis, conditioning and audition code: plain C++20, no JUCE, so the code tested on
+# Linux is the code the plugin runs. Each module is a folder; its sources are picked up automatically.
 file(GLOB_RECURSE RM_CORE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/dsp/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/engines/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/analysis/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/conditioning/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/audition/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/estimator/*.cpp)
 
 add_library(roommatch_core STATIC ${RM_CORE_SOURCES})

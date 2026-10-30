@@ -21,6 +21,10 @@ struct Match
     std::optional<fdnb::Params> fineTuned;
     std::shared_ptr<const std::vector<double>> reference;     // 48 kHz, unit energy over its first 4 s; none for a
                                                               // recording (or a session whose file is gone)
+    // The loaded file as the card draws and plays it, 48 kHz mono: for an impulse response the onset-cropped response
+    // up to 15 s at unit energy over its first 4 s (what the Monitor's Reference convolves with), for a recording its
+    // first minute as recorded. None for a session recalled without its file.
+    std::shared_ptr<const std::vector<float>> audio;
     // The reference card: the loaded file's 10 ms envelope (dB re its loudest frame) and the 4 s windows the network
     // heard (start, seconds).
     std::vector<float> cardEnvelopeDb;
@@ -28,6 +32,12 @@ struct Match
     std::vector<float> cardWindowsSec;
     juce::StringArray notices;                                // plain-language warnings about this match
     double networkMs = 0.0, fineTuneMs = 0.0;
+
+    // For Room details: the file as decoded (e.g. "44.1 kHz, stereo, 6.2 s"), the silence cut before an impulse
+    // response's direct sound, and whether the engineer overrode the impulse-response / recording guess.
+    juce::String fileDetails;
+    double onsetMs = 0.0;
+    bool kindChosen = false;
 };
 
 /** The card's envelope: 10 ms RMS of `x` (48 kHz) in dB re its loudest frame. */

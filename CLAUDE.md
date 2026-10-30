@@ -14,11 +14,10 @@ code fits together, what must not break, and what is known to be missing or susp
   the Python references, the golden-data generators (`scripts/plugin/*.py`, named in comments here), the design
   decisions and the plan. You cannot regenerate golden data here: treat `tests/golden/` and
   `models/roomnet-2026-10/` as frozen inputs.
-- This clone's `origin` is a bare mirror on the cluster, reached over SSH. GitHub comes in December, when the repo
-  goes public.
+- This clone's `origin` is the private GitHub repository `ilias-audio/AutoRoomMatch`; it goes public in December.
 - **Getting fixes back:** commit on a branch (e.g. `mac-fixes-2026-10-30`) and `git push origin <branch>`. On the
   cluster they are fetched and merged into `main`, then the submodule pointer is bumped there. Push to `main` only
-  as a fast-forward of the mirror's `main`; never force-push (the cluster pushes its branches to the same mirror).
+  as a fast-forward of `origin/main`; never force-push (the cluster pushes its branches to the same remote).
 - Commit only when the user asks. Before any commit run `tools/check_public.sh`: it fails on internal run names
   and cluster paths, which must never enter this repo.
 
@@ -42,12 +41,13 @@ cmake --preset mac-xcode                                                    # Xc
 - AU not showing / stale: `killall -9 AudioComponentRegistrar`, then `auval -v aufx Arm1 Iaud`.
 - Debug in a host: `lldb -- /Applications/REAPER.app/Contents/MacOS/REAPER` with the Debug build installed, or
   run the Standalone under lldb. JUCE `DBG()` goes to stderr (visible in lldb or when the app is run from a terminal).
-- **Headless harness** (built on Linux so far; should build on the Mac, untested there):
+- **Headless harness** (builds and passes on Linux and on the Mac):
   `cmake --preset mac -DRM_BUILD_UI_SNAPSHOT=ON && cmake --build build/mac --target plugin_snapshot`, then run
   `plugin_snapshot <out-dir>`. It drives the real processor and editor with no host: audio parity at the match,
-  From input with Mix 0 = dry, a host-style reset, the state round trip, dropping the bundle's golden IR and voice
-  clip through the real match path, and PNGs of the editor. Exit code 1 on any failed check. Good for reproducing
-  a bug and for checking a fix without a DAW.
+  From input with Mix 0 = dry, the Monitor (Dry exact, Reference = the loaded IR), the drum loop and the card's
+  player, clicks on the header, card and graph tabs, a host-style reset, the state round trip, dropping the bundle's
+  golden IR and voice clip through the real match path (and as the other kind), and PNGs of the editor. Exit code 1
+  on any failed check. Good for reproducing a bug and for checking a fix without a DAW.
 - The engine is defined at 48 kHz and is **not resampled yet**: set the device or host to 48 kHz when testing.
 - Hosts: REAPER for VST3/AU; GarageBand or Logic for the AU (only Apple's hosts check it properly).
 
@@ -61,18 +61,22 @@ core/          plain C++20, no JUCE; static lib roommatch_core; every line teste
   analysis/      port of the research ISO analysis (T30 per octave, Lundeby, decay curves, graphs data)
   conditioning/  decode-side rules: resample_poly port, IR onset + 4 s window, band edge, speech windows, detect_v2
   estimator/     OrtRuntime (dlopen ONNX Runtime by absolute path), Bundle (manifest checks), Estimator (session)
+  audition/      listening: built-in clips (drum loop, clicks), Player (clip playback), ReferenceRoom (the IR as a
+                 real-time convolution for Monitor Reference)
 gui/           JUCE components only: MainView draws a ViewModel (plain data); it never computes acoustics
-wrapper/       the plugin: Parameters, PluginProcessor, PluginEditor, Matcher, GraphWorker, Match (+ examples)
+wrapper/       the plugin: Parameters, PluginProcessor, PluginEditor, Matcher, GraphWorker, Match (+ examples),
+               Sources (built-in sources, the loader for a file to listen with)
 tools/         mac_check.sh, check_public.sh, ui_snapshot, plugin_snapshot
 models/roomnet-2026-10/   estimator.onnx, manifest.json (calibration, bounds, rules), golden cases
 ```
 
 **Data flow.** A file is dropped (`PluginEditor::filesDropped`, or the card's "Match a file..." button) ->
 `RoomMatchProcessor::matchFile` -> `Matcher` thread: decode (first 2 channels, first 60 s) -> mono at 48 kHz ->
-`detect` (IR / recording / silent) -> for an IR: `prepareIr`, the network on the 4 s window, then `measureTarget` +
-`fineTune`; for a recording: up to eight 4 s speech windows through the network -> a `Match` (network knobs,
-optional fine-tuned knobs, the reference IR, card data, notices) -> back on the message thread `setMatch` ->
-`updateEngine(true)`.
+`detect` (IR / recording / silent; the header's kind chip can force either) -> for an IR: `prepareIr`, the network
+on the 4 s window, then `measureTarget` + `fineTune`; for a recording: up to eight 4 s speech windows through the
+network -> a `Match` (network knobs, optional fine-tuned knobs, the reference IR, the file's audio for the card's
+player and Monitor Reference, card data, notices) -> back on the message thread `setMatch` -> `listenTo` (the
+reference room and the card's player) and `updateEngine(true)`.
 
 **Knob sets.** `activeBase()` is the fine-tuned set when Fine-tune is on and exists, else the network's.
 `applyControls(activeBase(), controls)` gives the effective `Params`; every control at its neutral value leaves the
@@ -80,9 +84,15 @@ base **bit for bit** unchanged. Width, pre-delay of the reverb, the cuts, Mix, O
 the model (in `Processor` or `processBlock`).
 
 **Threads.**
-- Audio thread: `processBlock` sums to mono, `engine.process`, Butterworth cuts on the wet signal, smoothed
-  output/wet/dry gains. Reads controls through `ControlReader` (cached parameter atomics). No locks, no allocation
-  (tests R4 check the engine for this).
+- Audio thread: `processBlock` swaps in the source clip while one plays, sums to mono, `engine.process`, Butterworth
+  cuts on the wet signal, the reference room (while the editor is open), smoothed output/wet/dry gains and the
+  Monitor's cross-fade, then the card's player over everything. Reads controls through `ControlReader` (cached
+  parameter atomics). No locks, no allocation (tests R4 check the engine, the players and the reference room).
+- Listening (`core/audition`): clips and the reference filter reach the audio thread as raw pointers through
+  pending/retired atomics, like `fdnb::Processor`'s parameter sets; the processor's timer `collect()`s what the audio
+  thread retired. Monitor, source and card player are editor-only state: not saved, not automatable, reset when the
+  editor closes (`setListening (false)`). At the Match monitor with nothing playing the output is bit for bit what it
+  was before listening existed (`plugin_snapshot` checks it).
 - Message thread: a 30 Hz processor timer calls `updateEngine`, so automation reaches the engine with the editor
   closed. `Processor::setParams` designs the FIRs **synchronously on the caller's thread** and hands the set over
   through atomics; `engineLock` serialises `updateEngine`, `prepareToPlay` and `setMatch`.
@@ -90,7 +100,9 @@ the model (in `Processor` or `processBlock`).
   first match, so the first drop is slower.
 - `GraphWorker` thread (low priority, newest request wins): renders the effective set offline and analyses it
   against the reference (analysed once per match). The editor's own 30 Hz timer requests graphs when controls,
-  Fine-tune, host rate or match version change.
+  Fine-tune, host rate or match version change, and refreshes the listening state (`refreshTransport`) separately,
+  so a moving playhead never redraws the graphs.
+- `SourceLoader` thread (low priority, newest file wins): decodes a file to listen with to 48 kHz.
 
 **Where the network finds its files** (`Matcher.cpp`): first inside the bundle (`Contents/Frameworks/` for
 `libonnxruntime.1.31.0.dylib`, `Contents/Resources/models/roomnet-2026-10/`), then the build machine's paths
@@ -124,11 +136,13 @@ not stored, so the graphs compare with it only after the file is dropped again (
 ## Known gaps (planned, not built)
 
 - No resampling: at 44.1 kHz the reverb plays about 9 % longer and lower (the editor shows a notice).
-- Not yet built: Monitor Reference | Match | Dry (drawn in the header, not functional), the dry-file player, an
-  Examples menu (only the first built-in example loads at start), overriding the IR/recording guess, double-click
-  to return a knob to its match, record-to-match (Standalone), WAV/preset export and preset import, the first-run
-  Fine-tune overlay, global settings (Core ML switch, Round delays switch, last folder), match/before ghosts on the
-  graphs.
+- Not yet built: an Examples menu (only the first built-in example loads at start), a built-in dry voice to listen
+  with (only drums and clicks, made in code; a voice is any file of one's own), double-click to return a knob to
+  its match, record-to-match (Standalone), WAV/preset export and preset import, the first-run Fine-tune overlay,
+  global settings (Core ML switch, Round delays switch, last folder), match/before ghosts on the graphs.
+- The players and Monitor make sound only while the host calls `processBlock`: hosts that stop processing with the
+  transport stopped play nothing until it runs. A recalled session has no audio: the card's player and Monitor
+  Reference wait for the file to be dropped again.
 - Core ML exists in `Estimator::Options` but nothing turns it on; the plugin runs the network on the CPU.
 - Speech only: the network was trained on speech; music matches poorly (a notice says so).
 - Fine-tune bounds cap decay at about 4 s: longer rooms decay sooner (a notice says so).

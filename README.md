@@ -8,12 +8,17 @@ reverb (a feedback delay network). Adjust it with ordinary reverb controls, and 
 example room, with the reverb running in real time: the knobs are host parameters and the graphs follow them. Drop
 an impulse response or a voice recording on the window (or use "Match a file...") to match its room.
 
+To hear the match, play something through it from the header: built-in drums, clicks, or a dry file of your own
+(a voice, drums). The Monitor switch compares the matched reverb with the impulse response itself (Reference) and
+with no reverb (Dry). The card's play button plays the loaded file, and Room details lists what the match says
+about the room. Set the host to 48 kHz: the reverb is not resampled yet.
+
 ## Build on a Mac (Apple silicon, macOS 14+)
 
 You need:
 - Xcode, opened once;
 - `brew install cmake ninja`;
-- optionally, [pluginval](https://github.com/Tracktion/pluginval/releases) 1.0.4 in `/Applications`.
+- optionally, [pluginval](https://github.com/Tracktion/pluginval/releases) (1.0.4 or 2.x) in `/Applications`.
 
 ```sh
 git clone <repo-url> AutoRoomMatch && cd AutoRoomMatch
@@ -46,7 +51,7 @@ filled in advance on a machine with internet access.
 
 | folder | contents |
 |---|---|
-| `core/` | engine, estimator, analysis and conditioning code (no JUCE) |
+| `core/` | engine, estimator, analysis, conditioning and listening code (no JUCE) |
 | `gui/` | the interface: main view, graphs, knobs, theme (JUCE, no plugin code) |
 | `wrapper/` | the JUCE plugin: parameters, processor, editor, graph worker, built-in examples |
 | `models/` | the network bundle: ONNX graph, manifest, golden cases, weights licence |

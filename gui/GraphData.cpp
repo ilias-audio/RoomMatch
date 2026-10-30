@@ -36,6 +36,52 @@ std::vector<float> floats (const std::vector<double>& x)
     return out;
 }
 
+/** A window's third-octave levels re its own 1 kHz band (the analysis gives them re the window's total), so the
+    windows read on the same axis as the whole response's spectrum. NaN throughout if that band is NaN. */
+std::vector<float> reOneKilohertz (const analysis::BandLevels& w)
+{
+    auto at1k = static_cast<double> (nan);
+    for (std::size_t i = 0; i < w.centresHz.size(); ++i)
+        if (std::abs (w.centresHz[i] - 1000.0) < 1.0)
+            at1k = w.db[i];
+    std::vector<float> out (w.db.size());
+    std::transform (w.db.begin(), w.db.end(), out.begin(), [at1k] (double v) { return static_cast<float> (v - at1k); });
+    return out;
+}
+
+/** Match minus reference, frame-major like the maps, each frame's differences averaged over 1/6 octave of bins:
+    single bins of two measured responses differ by several dB at random (their fine structure), which would hide
+    the trend the map is for. NaN wherever either map is masked. */
+std::vector<float> reliefDifference (const std::vector<float>& match, const std::vector<float>& reference,
+                                     const std::vector<float>& hz, std::size_t frames)
+{
+    const auto bins = hz.size();
+    std::vector<std::size_t> from (bins), to (bins);     // each bin's neighbours: [from, to)
+    const auto halfWidth = std::pow (2.0f, 1.0f / 12.0f);
+    for (std::size_t b = 0; b < bins; ++b)
+    {
+        from[b] = static_cast<std::size_t> (std::lower_bound (hz.begin(), hz.end(), hz[b] / halfWidth) - hz.begin());
+        to[b] = static_cast<std::size_t> (std::upper_bound (hz.begin(), hz.end(), hz[b] * halfWidth) - hz.begin());
+    }
+    std::vector<float> out (frames * bins, nan);
+    std::vector<double> sum (bins + 1), count (bins + 1);
+    for (std::size_t f = 0; f < frames; ++f)
+    {
+        const auto* m = match.data() + f * bins;
+        const auto* r = reference.data() + f * bins;
+        for (std::size_t b = 0; b < bins; ++b)
+        {
+            const auto both = std::isfinite (m[b]) && std::isfinite (r[b]);
+            sum[b + 1] = sum[b] + (both ? static_cast<double> (m[b] - r[b]) : 0.0);
+            count[b + 1] = count[b] + (both ? 1.0 : 0.0);
+        }
+        for (std::size_t b = 0; b < bins; ++b)
+            if (std::isfinite (m[b]) && std::isfinite (r[b]))
+                out[f * bins + b] = static_cast<float> ((sum[to[b]] - sum[from[b]]) / (count[to[b]] - count[from[b]]));
+    }
+    return out;
+}
+
 /** The relief as the chart reads it: frame-major floats (the analysis keeps it bin-major). */
 std::vector<float> frameMajor (const analysis::Relief& r)
 {
@@ -54,6 +100,9 @@ struct ReferenceAnalysis
     analysis::Relief relief;            // masked after each octave's noise-floor intersection
     analysis::BandLevels spectrum;
     analysis::Numbers numbers;
+    std::array<double, analysis::kEnvelopeFrames> early {};     // mean power of each 1 ms frame
+    std::size_t lateEnd = 0;                                     // where the late window stops, for every render too
+    analysis::Colour colour;
 };
 
 std::shared_ptr<const ReferenceAnalysis> analyseReference (const std::vector<double>& reference, double isoScale)
@@ -65,6 +114,9 @@ std::shared_ptr<const ReferenceAnalysis> analyseReference (const std::vector<dou
     a->relief = analysis::energyDecayRelief (reference, reference.size(), intersections);
     a->spectrum = analysis::powerResponse (reference);
     a->numbers = analysis::numbers (a->iso);
+    a->early = analysis::earlyEnvelope (reference);
+    a->lateEnd = analysis::lateWindowEnd (reference, a->iso);
+    a->colour = analysis::colourWindows (reference, analysis::kReferencePeakSearch, a->lateEnd);
     return a;
 }
 
@@ -115,6 +167,35 @@ void fillGraphs (ViewModel& m, const ReferenceAnalysis* ref, const std::vector<d
     m.spectrumFrequencyHz = floats (spectrum.centresHz);
     m.spectrumMatchDb = floats (spectrum.db);
     m.spectrumReferenceDb = ref != nullptr ? floats (ref->spectrum.db) : std::vector<float> (spectrum.db.size(), nan);
+
+    // First 100 ms: both against the reference's loudest frame, so their levels compare (both have unit energy).
+    const auto early = analysis::earlyEnvelope (match);
+    const auto& loudestOf = ref != nullptr ? ref->early : early;
+    const auto loudest = std::max (*std::max_element (loudestOf.begin(), loudestOf.end()), 1e-30);
+    const auto earlyDb = [loudest] (const std::array<double, analysis::kEnvelopeFrames>& power) {
+        const auto db = analysis::envelopeDb (power, loudest);
+        return std::vector<float> (db.begin(), db.end());
+    };
+    m.earlyMatchDb = earlyDb (early);
+    m.earlyReferenceDb = ref != nullptr ? earlyDb (ref->early) : std::vector<float> {};
+
+    // Relief difference: the maps share their frames and bins.
+    m.reliefDifferenceDb.clear();
+    if (ref != nullptr && m.reliefReferenceDb.size() == m.reliefMatchDb.size())
+        m.reliefDifferenceDb = reliefDifference (m.reliefMatchDb, m.reliefReferenceDb, m.reliefFrequencyHz, relief.frames);
+
+    // Direct, early and late windows; without a reference the late window runs to the end of the render.
+    const auto colour = analysis::colourWindows (match, analysis::kRenderPeakSearch, ref != nullptr ? ref->lateEnd : match.size());
+    const analysis::BandLevels* matchWindows[] { &colour.direct, &colour.early, &colour.late };
+    const analysis::BandLevels* refWindows[] { ref != nullptr ? &ref->colour.direct : nullptr, ref != nullptr ? &ref->colour.early : nullptr,
+                                               ref != nullptr ? &ref->colour.late : nullptr };
+    for (std::size_t w = 0; w < m.spectrumWindows.size(); ++w)
+    {
+        auto& out = m.spectrumWindows[w];
+        out.frequencyHz = floats (matchWindows[w]->centresHz);
+        out.matchDb = reOneKilohertz (*matchWindows[w]);
+        out.referenceDb = refWindows[w] != nullptr ? reOneKilohertz (*refWindows[w]) : std::vector<float> (out.matchDb.size(), nan);
+    }
 
     const auto s = analysis::numbers (iso);
     const auto r = ref != nullptr ? ref->numbers : analysis::Numbers {};

@@ -1,7 +1,8 @@
 // Runs the plugin's processor and editor without a host or a display:  plugin_snapshot <out-dir> [scale]
 // Checks the audio (at the match, the plugin's output is the reverb's impulse response; From input with Mix at 0
-// is the dry signal), the match coming back bit for bit after a host-style reset, and the saved state's round
-// trip; then times a graph update and writes PNGs of the editor. Exit code 1 if a check fails.
+// is the dry signal; the Monitor, the source player and the card's player), the match coming back bit for bit
+// after a host-style reset, and the saved state's round trip; then times a graph update and writes PNGs of the
+// editor. Exit code 1 if a check fails.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -11,6 +12,8 @@
 #include "PluginProcessor.h"
 #include "GraphData.hpp"
 #include "GraphWorker.h"
+#include "MainView.hpp"
+#include "audition/Clip.hpp"
 #include "dsp/Fft.hpp"
 #include "engines/fdn_b/Render.hpp"
 
@@ -77,6 +80,58 @@ bool writePng (const juce::Image& image, const juce::File& file)
     juce::FileOutputStream stream (file);
     juce::PNGImageFormat png;
     return stream.openedOk() && png.writeImageToStream (image, stream);
+}
+
+/** The editor's graphs, in the order the view adds them: decay, energy, relief, spectrum. */
+std::vector<roommatch::ui::ChartPanel*> chartPanels (juce::Component& root)
+{
+    std::vector<roommatch::ui::ChartPanel*> found;
+    for (auto* child : root.getChildren())
+    {
+        if (auto* panel = dynamic_cast<roommatch::ui::ChartPanel*> (child))
+            found.push_back (panel);
+        const auto inner = chartPanels (*child);
+        found.insert (found.end(), inner.begin(), inner.end());
+    }
+    return found;
+}
+
+/** The first component of type T under `root`, depth first. */
+template <typename T>
+T* findChild (juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (auto* found = dynamic_cast<T*> (child))
+            return found;
+        if (auto* found = findChild<T> (*child))
+            return found;
+    }
+    return nullptr;
+}
+
+/** A mouse press at `at` in the component's own coordinates, delivered as the mouse would. */
+void click (juce::Component& c, juce::Point<float> at)
+{
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), at, {}, juce::MouseInputSource::defaultPressure,
+                              juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                              juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &c, &c, now, at, now, 1,
+                              false);
+    c.mouseDown (e);
+}
+
+/** A click on a graph's tab label, delivered as the mouse would; true if that tab is then shown. */
+bool clickTab (roommatch::ui::ChartPanel& panel, int tab)
+{
+    const auto at = panel.tabBounds (tab).getCentre();
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent click (juce::Desktop::getInstance().getMainMouseSource(), at, {}, juce::MouseInputSource::defaultPressure,
+                                  juce::MouseInputSource::defaultOrientation, juce::MouseInputSource::defaultRotation,
+                                  juce::MouseInputSource::defaultTiltX, juce::MouseInputSource::defaultTiltY, &panel, &panel, now,
+                                  at, now, 1, false);
+    panel.mouseDown (click);
+    return panel.getActiveTab() == tab;
 }
 } // namespace
 
@@ -152,6 +207,76 @@ int main (int argc, char** argv)
         resetAll (processor);
         processor.updateEngine();
     }
+    {
+        // Listening, driven as the editor drives it. `render` feeds `in` (then silence) to both inputs and returns
+        // the left output.
+        using Monitor = RoomMatchProcessor::Monitor;
+        const auto render = [&] (std::size_t n, const std::vector<float>& in) {
+            std::vector<float> got (n);
+            juce::AudioBuffer<float> buffer (2, 256);
+            for (std::size_t start = 0; start < n; start += 256)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    for (std::size_t i = 0; i < 256; ++i)
+                        buffer.setSample (ch, static_cast<int> (i), start + i < in.size() ? in[start + i] : 0.0f);
+                processor.processBlock (buffer, midi);
+                for (std::size_t i = 0; i < 256 && start + i < n; ++i)
+                    got[start + i] = buffer.getSample (0, static_cast<int> (i));
+            }
+            return got;
+        };
+        const auto worstFrom = [] (const std::vector<float>& a, const std::vector<float>& b, std::size_t from, std::size_t to) {
+            auto w = 0.0f;
+            for (auto i = from; i < to; ++i)
+                w = std::max (w, std::abs (a[i] - b[i]));
+            return w;
+        };
+
+        std::vector<float> tone (48000);
+        for (std::size_t i = 0; i < tone.size(); ++i)
+            tone[i] = 0.3f * std::sin (0.01f * static_cast<float> (i));
+        processor.setListening (true);
+        processor.setMonitor (Monitor::dry);
+        const auto dry = render (tone.size(), tone);
+        check (juce::exactlyEqual (worstFrom (dry, tone, 2400, tone.size()), 0.0f), "Monitor Dry gives the input exactly");
+
+        // Reference: an impulse comes back as the loaded response (the room is cleared when listening restarts).
+        processor.setListening (false);
+        check (processor.monitor() == Monitor::match, "closing the editor returns the Monitor to Match");
+        render (256, {});   // a callback with the editor closed
+        processor.setListening (true);
+        processor.setMonitor (Monitor::reference);
+        render (4800, {});
+        const auto& response = *processor.match().audio;
+        const auto heard = render (response.size(), { 1.0f });
+        double num = 0.0, den = 0.0;
+        for (std::size_t i = 0; i < response.size(); ++i)
+        {
+            num += (heard[i] - response[i]) * (heard[i] - response[i]);
+            den += response[i] * response[i];
+        }
+        std::printf ("     Monitor Reference vs the loaded response: rel L2 %.2e\n", std::sqrt (num / den));
+        check (std::sqrt (num / den) <= 1e-5, "Monitor Reference plays the input through the loaded impulse response");
+
+        // The drum loop takes the input's place; through Dry it comes out sample for sample after its 10 ms fade.
+        processor.setMonitor (Monitor::dry);
+        processor.chooseSource ("Drums");
+        processor.playSource (true);
+        const auto drums = roommatch::audition::drumLoop().channels[0];
+        const auto played = render (96000, {});
+        check (processor.sourcePlaying() && juce::exactlyEqual (worstFrom (played, drums, 1024, played.size()), 0.0f),
+               "the drum loop plays through the plugin in place of its input");
+
+        // The card's player: the loaded file itself replaces the output, and stops the source.
+        processor.playFile (true);
+        const auto file = render (48000, {});
+        check (processor.filePlaying() && ! processor.sourcePlaying()
+                   && juce::exactlyEqual (worstFrom (file, response, 480, file.size()), 0.0f),
+               "the card's play button plays the loaded file, and stops the source");
+        processor.playFile (false);
+        processor.setListening (false);
+        render (4800, {});
+    }
 
     // A host resets through the 0..1 scale; the controls must still leave the match bit for bit.
     set (processor, param::decay, 2.0f);
@@ -207,6 +332,59 @@ int main (int argc, char** argv)
         set (processor, param::size, 1.5f);
         set (processor, param::directMode, 1.0f);
         shoot ("04_treble_x0.4_size_150_direct_from_input.png");
+
+        // The graphs' other tabs, chosen by clicking their labels, at the match and then with a longer decay.
+        resetAll (processor);
+        const auto panels = chartPanels (*editor);
+        check (panels.size() == 4 && clickTab (*panels[1], 1) && clickTab (*panels[2], 2) && clickTab (*panels[3], 1),
+               "clicking a graph's tab label shows that tab");
+        if (panels.size() == 4)
+        {
+            shoot ("07_tabs_first_100ms_difference_direct.png");
+            clickTab (*panels[2], 0);
+            clickTab (*panels[3], 2);
+            shoot ("08_tabs_relief_reference_early.png");
+            set (processor, param::decay, 1.5f);
+            clickTab (*panels[1], 0);
+            clickTab (*panels[2], 2);
+            clickTab (*panels[3], 3);
+            shoot ("09_tabs_decay_x1.5_difference_late.png");
+            resetAll (processor);
+        }
+
+        // Listening as the header and the card show it: the drum loop through the Reference, then the file playing
+        // with Room details open. Clicks land where MainView lays out its 1280 x 800 header and card.
+        auto* view = findChild<roommatch::ui::MainView> (*editor);
+        check (view != nullptr, "the editor holds the main view");
+        if (view != nullptr)
+        {
+            juce::AudioBuffer<float> buffer (2, 256);
+            const auto run = [&] (int blocks) {
+                for (int b = 0; b < blocks; ++b)
+                {
+                    buffer.clear();
+                    processor.processBlock (buffer, midi);
+                }
+            };
+            processor.chooseSource ("Drums");
+            processor.playSource (true);
+            processor.setMonitor (RoomMatchProcessor::Monitor::reference);
+            run (50);
+            shoot ("11_drums_through_reference.png");
+            click (*view, { 885.0f, 30.0f });   // the Monitor's Dry
+            const auto dryClicked = processor.monitor() == RoomMatchProcessor::Monitor::dry;
+            click (*view, { 997.0f, 30.0f });   // the source chip's stop button
+            run (10);
+            check (dryClicked && ! processor.sourcePlaying(), "clicks on the Monitor and on the source's button reach the processor");
+            click (*view, { 241.0f, 113.0f });  // the card's play button
+            run (190);                          // about a second
+            click (*view, { 140.0f, 351.0f });  // Room details
+            check (processor.filePlaying() && view->detailsShown(), "clicks on the card play the file and open Room details");
+            shoot ("12_file_playing_room_details.png");
+            view->showDetails (false);
+            processor.playFile (false);
+            run (10);
+        }
         processor.editorBeingDeleted (base.get());   // a host's wrapper does this before deleting the editor
     }
 
@@ -291,6 +469,26 @@ int main (int argc, char** argv)
             out.getChildFile ("voice_match.json").replaceWithText (nlohmann::json { { "params", roommatch::plugin::paramsToJson (m.network) },
                                                                                    { "edge_hz", m.network.edgeHz } }.dump());
             snap ("06_dropped_voice.png");
+
+            // The engineer's choice overrides the detector: the same recording matched as an impulse response.
+            const auto forced = dropped.matchFileNow (voiceFile, roommatch::conditioning::Kind::impulseResponse);
+            check (forced && dropped.match().impulseResponse && dropped.match().kindChosen && dropped.canMonitorReference(),
+                   "a file can be matched as the other kind");
+            check (dropped.chooseSourceNow (voiceFile) && dropped.sourceName() == voiceFile.getFileName() && dropped.sourcePlaying(),
+                   "a file of one's own plays as the source");
+            dropped.playSource (false);
+            dropped.matchFileNow (voiceFile);
+
+            // A recording has no reference: the comparison tabs say so, and the others show the reverb alone.
+            std::unique_ptr<juce::AudioProcessorEditor> base (dropped.createEditorAndMakeActive());
+            auto* editor = dynamic_cast<RoomMatchEditor*> (base.get());
+            editor->updateNow();
+            const auto panels = chartPanels (*editor);
+            const auto clicked = panels.size() == 4 && clickTab (*panels[1], 1) && clickTab (*panels[2], 2) && clickTab (*panels[3], 3);
+            check (clicked && writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, scale),
+                                        out.getChildFile ("10_dropped_voice_tabs.png")),
+                   "10_dropped_voice_tabs.png");
+            dropped.editorBeingDeleted (base.get());
         }
     }
 

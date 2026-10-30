@@ -70,21 +70,21 @@ bool Matcher::canRead (const juce::File& f)
     return f.hasFileExtension ("wav;wave;aif;aiff;flac;ogg;mp3");
 }
 
-void Matcher::matchFile (const juce::File& file)
+void Matcher::matchFile (const juce::File& file, std::optional<conditioning::Kind> kind)
 {
     {
         const std::scoped_lock hold (lock);
-        pending = file;
+        pending = Job { file, kind };
     }
     working = true;
     notify();
 }
 
-Matcher::Outcome Matcher::matchNow (const juce::File& file)
+Matcher::Outcome Matcher::matchNow (const juce::File& file, std::optional<conditioning::Kind> kind)
 {
     try
     {
-        return { work (file), {} };
+        return { work (file, kind), {} };
     }
     catch (const std::exception& e)
     {
@@ -96,7 +96,7 @@ void Matcher::run()
 {
     while (! threadShouldExit())
     {
-        std::optional<juce::File> job;
+        std::optional<Job> job;
         {
             const std::scoped_lock hold (lock);
             job.swap (pending);
@@ -107,7 +107,7 @@ void Matcher::run()
             wait (-1);
             continue;
         }
-        auto outcome = matchNow (*job);
+        auto outcome = matchNow (job->file, job->kind);
         {
             const std::scoped_lock hold (lock);
             finished = std::move (outcome);
@@ -147,9 +147,9 @@ estimator::Estimator& Matcher::network()
     return *estimator;
 }
 
-Match Matcher::work (const juce::File& file)
+conditioning::AudioFile Matcher::decode (const juce::File& file, juce::String& details, bool& truncated)
 {
-    // Decode: the first two channels, the first minute.
+    // The first two channels, the first minute.
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
@@ -167,17 +167,34 @@ Match Matcher::work (const juce::File& file)
     for (int ch = 0; ch < channels; ++ch)
         audio.channels.emplace_back (buffer.getReadPointer (ch), buffer.getReadPointer (ch) + length);
 
+    const auto rate = reader->sampleRate;
+    const auto n = static_cast<int> (reader->numChannels);
+    details = juce::String (rate / 1000.0, 1) + " kHz, "
+              + (n == 1 ? juce::String ("mono") : n == 2 ? juce::String ("stereo") : juce::String (n) + " channels") + ", "
+              + juce::String (static_cast<double> (reader->lengthInSamples) / rate, 1) + " s";
+    truncated = reader->lengthInSamples > length;
+    return audio;
+}
+
+Match Matcher::work (const juce::File& file, std::optional<conditioning::Kind> chosen)
+{
     Match m;
     m.name = file.getFileNameWithoutExtension();
     m.fileName = file.getFileName();
     m.path = file.getFullPathName();
-    if (reader->lengthInSamples > length)
+    bool truncated = false;
+    const auto audio = decode (file, m.fileDetails, truncated);
+    if (truncated)
         m.notices.add ("Only the first minute of the file was used.");
+    if (audio.channels.size() > 1)
+        m.fileDetails << "; its first channel was used";
 
     const auto x = conditioning::monoAt48k (audio, conditioning::Channel::left);
-    const auto kind = conditioning::detect (x).kind;
-    if (kind == conditioning::Kind::silent)
+    const auto guess = conditioning::detect (x).kind;
+    if (guess == conditioning::Kind::silent)
         throw problem (file.getFileName() + " is silent.");
+    const auto kind = chosen.value_or (guess);
+    m.kindChosen = kind != guess;
     auto& net = network();
 
     if (kind == conditioning::Kind::impulseResponse)
@@ -212,6 +229,8 @@ Match Matcher::work (const juce::File& file)
             }
         m.cardEnvelopeDb = envelopeDb (ir.reference);
         m.cardSeconds = static_cast<float> (static_cast<double> (ir.reference.size()) / fdnb::kFs);
+        m.audio = std::make_shared<const std::vector<float>> (ir.reference.begin(), ir.reference.end());
+        m.onsetMs = 1000.0 * static_cast<double> (ir.onset) / fdnb::kFs;
         m.reference = std::make_shared<const std::vector<double>> (std::move (target));
         return m;
     }
@@ -226,6 +245,7 @@ Match Matcher::work (const juce::File& file)
     m.networkMs = estimate.milliseconds;
     m.cardEnvelopeDb = envelopeDb (x);
     m.cardSeconds = static_cast<float> (static_cast<double> (x.size()) / fdnb::kFs);
+    m.audio = std::make_shared<const std::vector<float>> (x.begin(), x.end());
     for (const auto s : windows.starts)
         m.cardWindowsSec.push_back (static_cast<float> (static_cast<double> (s) / fdnb::kFs));
     if (windows.shortOfSpeech())

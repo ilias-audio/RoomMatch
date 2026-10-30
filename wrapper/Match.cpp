@@ -147,6 +147,8 @@ std::optional<Match> loadExample (const juce::String& name)
             }
             m.cardEnvelopeDb = envelopeDb (*reference);
             m.cardSeconds = static_cast<float> (static_cast<double> (reference->size()) / fdnb::kFs);
+            m.audio = std::make_shared<const std::vector<float>> (reference->begin(), reference->end());
+            m.fileDetails = "48 kHz, mono, " + juce::String (m.cardSeconds, 1) + " s from its onset (built in)";
             m.reference = std::move (reference);
             return m;
         }

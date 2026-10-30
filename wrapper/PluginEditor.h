@@ -11,7 +11,8 @@
 class RoomMatchProcessor;
 
 /** The interface around the processor: knobs bound to the host parameters, and graphs of the reverb the controls
-    describe. The decay knob line follows a knob at once; the measured graphs arrive from a worker thread. */
+    describe. The decay knob line follows a knob at once; the measured graphs arrive from a worker thread. While it
+    is open the processor's listening runs (Monitor, the source, the card's player); closing it stops them. */
 class RoomMatchEditor final : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
@@ -36,13 +37,21 @@ private:
         anything changed (or always, with `force`). Returns whether it did. */
     bool refresh (bool force, bool requestGraphs = true);
     void showGraphs (const roommatch::plugin::GraphWorker::Result&);
+    /** The header's and the card's listening state, at 30 Hz; repaints only when it changed. */
+    void refreshTransport();
+    /** Room details from the match, the controls and the latest graphs. */
+    void fillDetails();
     void resetToMatch();
     void chooseFile();
+    void chooseSourceFile();
+    void showSourceMenu (juce::Rectangle<int> screenArea);
+    void showKindMenu (juce::Rectangle<int> screenArea);
     juce::String statusLeft() const;
     juce::String statusRight() const;
 
     RoomMatchProcessor& owner;
     roommatch::ui::MainView view;
+    juce::TooltipWindow tooltips { this, 600 };
     std::vector<std::unique_ptr<juce::SliderParameterAttachment>> knobAttachments;
     std::unique_ptr<juce::ParameterAttachment> directModeAttachment;
     roommatch::ui::ViewModel model;
@@ -51,6 +60,7 @@ private:
     bool shownFineTune = false;
     double shownRate = -1.0;
     int shownVersion = -1;
+    juce::String shownSourceError;
     bool dragging = false;
     std::unique_ptr<juce::FileChooser> chooser;
     int requested = 0;

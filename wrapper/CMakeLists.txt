@@ -14,6 +14,7 @@ target_sources(roommatch_plugin_code INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Match.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/GraphWorker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Matcher.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Sources.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PluginProcessor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/PluginEditor.cpp)
 target_include_directories(roommatch_plugin_code INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})

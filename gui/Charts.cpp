@@ -97,11 +97,72 @@ void strokeCurve (juce::Graphics& g, const std::vector<float>& xs, const std::ve
         g.strokePath (p, stroke);
     }
 }
+
+/** Why a comparison has nothing to show. */
+juce::String noReferenceNote (const ViewModel& m)
+{
+    return m.source == ViewModel::Source::recording ? "A recording has no impulse response to compare with."
+                                                    : "No reference loaded: drop the impulse response again to compare with it.";
+}
+
+/** A short caption in the plot's top corner, saying what the tab shows. */
+void drawCaption (juce::Graphics& g, juce::Rectangle<float> a, const juce::String& text, juce::Justification where)
+{
+    g.setColour (colours::muted);
+    g.setFont (font (11.5f));
+    g.drawText (text, a.reduced (6.0f, 2.0f).removeFromTop (14.0f), where);
+}
+
+// The relief's Difference tab saturates at this many dB either way.
+constexpr float differenceRangeDb = 12.0f;
+
+/** Diverging colours for a level difference in [-1, 1] of the range: blue where the match is weaker (it decays
+    sooner), red where it is stronger (it rings longer), a dark neutral near 0. */
+juce::Colour differenceColour (float t)
+{
+    const auto neutral = colours::gridStrong;
+    t = juce::jlimit (-1.0f, 1.0f, t);
+    return neutral.interpolatedWith (t >= 0.0f ? colours::longer : colours::shorter, std::abs (t));
+}
 } // namespace
 
 ChartPanel::ChartPanel (juce::String t, juce::StringArray tb, int active)
     : activeTab (active), title (std::move (t)), tabs (std::move (tb))
 {
+}
+
+void ChartPanel::resized()
+{
+    // Tab labels, right-aligned in the title row.
+    auto tabArea = getLocalBounds().toFloat().removeFromTop (titleHeight).reduced (12.0f, 0.0f);
+    tabAreas.assign (static_cast<size_t> (tabs.size()), {});
+    for (int i = tabs.size(); --i >= 0;)
+        tabAreas[static_cast<size_t> (i)] = tabArea.removeFromRight (juce::GlyphArrangement::getStringWidth (font (12.5f), tabs[i]) + 14.0f);
+}
+
+juce::Rectangle<float> ChartPanel::tabBounds (int index) const
+{
+    return juce::isPositiveAndBelow (index, static_cast<int> (tabAreas.size())) ? tabAreas[static_cast<size_t> (index)]
+                                                                               : juce::Rectangle<float>();
+}
+
+int ChartPanel::tabAt (juce::Point<float> p) const
+{
+    for (size_t i = 0; i < tabAreas.size(); ++i)
+        if (tabAreas[i].contains (p))
+            return static_cast<int> (i);
+    return -1;
+}
+
+void ChartPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (const auto i = tabAt (e.position); i >= 0 && i != activeTab)
+        setActiveTab (i);
+}
+
+void ChartPanel::mouseMove (const juce::MouseEvent& e)
+{
+    setMouseCursor (tabAt (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
 void ChartPanel::paint (juce::Graphics& g)
@@ -115,21 +176,26 @@ void ChartPanel::paint (juce::Graphics& g)
     g.setFont (font (15.0f, Weight::semibold));
     g.drawText (title, header, juce::Justification::centredLeft);
 
-    // Tab labels, right-aligned; the active one is underlined.
+    // Tab labels; the active one is underlined.
     g.setFont (font (12.5f));
-    auto tabArea = header;
-    for (int i = tabs.size(); --i >= 0;)
+    for (size_t i = 0; i < tabAreas.size(); ++i)
     {
-        const auto w = juce::GlyphArrangement::getStringWidth (font (12.5f), tabs[i]) + 14.0f;
-        const auto r = tabArea.removeFromRight (w);
-        g.setColour (i == activeTab ? colours::ink : colours::muted);
-        g.drawText (tabs[i], r, juce::Justification::centred);
-        if (i == activeTab)
-            g.fillRect (r.reduced (7.0f, 0.0f).removeFromBottom (2.0f));
+        const auto active = static_cast<int> (i) == activeTab;
+        g.setColour (active ? colours::ink : colours::muted);
+        g.drawText (tabs[static_cast<int> (i)], tabAreas[i], juce::Justification::centred);
+        if (active)
+            g.fillRect (tabAreas[i].reduced (7.0f, 0.0f).removeFromBottom (2.0f));
     }
 
     if (model != nullptr)
         paintPlot (g, bounds.reduced (12.0f, 6.0f).withTrimmedLeft (40.0f).withTrimmedBottom (18.0f));
+}
+
+void ChartPanel::paintNote (juce::Graphics& g, juce::Rectangle<float> area, const juce::String& text) const
+{
+    g.setColour (colours::muted);
+    g.setFont (font (13.0f));
+    g.drawFittedText (text, area.reduced (20.0f).toNearestInt(), juce::Justification::centred, 3);
 }
 
 // ------------------------------------------------------------------------------------------- decay
@@ -212,6 +278,11 @@ EnergyChart::EnergyChart() : ChartPanel ("Energy decay", { "Curve", "First 100 m
 
 void EnergyChart::paintPlot (juce::Graphics& g, juce::Rectangle<float> a)
 {
+    if (activeTab == 1)
+    {
+        paintFirst100ms (g, a);
+        return;
+    }
     const auto& m = *model;
     if (m.edcTimeSec.empty())
         return;
@@ -254,6 +325,52 @@ void EnergyChart::paintPlot (juce::Graphics& g, juce::Rectangle<float> a)
     }
 }
 
+void EnergyChart::paintFirst100ms (juce::Graphics& g, juce::Rectangle<float> a)
+{
+    const auto& m = *model;
+    if (m.earlyMatchDb.empty())
+        return;
+    const auto accent = accentFor (m);
+    constexpr float tEnd = 100.0f, lo = -60.0f;     // ms; the data's floor
+    auto hi = 0.0f;                                 // the match may peak above the reference's loudest frame
+    for (const auto v : m.earlyMatchDb)
+        if (std::isfinite (v))
+            hi = juce::jmax (hi, v);
+    hi = std::ceil (hi / 10.0f) * 10.0f;
+
+    drawValueGrid (g, a, lo, hi, 10.0f, "");
+    g.setFont (font (11.0f));
+    for (auto t = 0.0f; t <= tEnd + 1e-3f; t += 20.0f)
+    {
+        const auto x = a.getX() + a.getWidth() * t / tEnd;
+        g.setColour (colours::grid);
+        g.drawVerticalLine (juce::roundToInt (x), a.getY(), a.getBottom());
+        g.setColour (colours::muted);
+        g.drawText (juce::String (juce::roundToInt (t)) + " ms", juce::Rectangle<float> (x - 22.0f, a.getBottom() + 2.0f, 44.0f, 14.0f),
+                    juce::Justification::centred);
+    }
+
+    // Each 1 ms frame drawn flat across its millisecond, so single reflections show as steps rather than spikes.
+    const auto steps = [] (const std::vector<float>& db, std::vector<float>& t, std::vector<float>& v) {
+        t.clear();
+        v.clear();
+        for (size_t j = 0; j < db.size(); ++j)
+        {
+            t.insert (t.end(), { static_cast<float> (j), static_cast<float> (j + 1) });
+            v.insert (v.end(), { db[j], db[j] });
+        }
+    };
+    const auto map = [&] (float t, float db) { return juce::Point<float> (a.getX() + a.getWidth() * t / tEnd,
+                                                                          linY (juce::jlimit (lo, hi, db), lo, hi, a)); };
+    std::vector<float> t, v;
+    steps (m.earlyReferenceDb, t, v);
+    strokeCurve (g, t, v, map, colours::ink, 1.4f);
+    steps (m.earlyMatchDb, t, v);
+    strokeCurve (g, t, v, map, accent, 1.6f);
+    drawCaption (g, a, m.earlyReferenceDb.empty() ? "1 ms frames, dB re the loudest" : "1 ms frames, dB re the reference's loudest",
+                 juce::Justification::centredRight);
+}
+
 // ------------------------------------------------------------------------------------------- relief
 
 ReliefChart::ReliefChart() : ChartPanel ("Energy decay relief", { "Reference", "Match", "Difference" }, 1) {}
@@ -261,9 +378,16 @@ ReliefChart::ReliefChart() : ChartPanel ("Energy decay relief", { "Reference", "
 void ReliefChart::paintPlot (juce::Graphics& g, juce::Rectangle<float> a)
 {
     const auto& m = *model;
-    const auto& db = activeTab == 0 ? m.reliefReferenceDb : m.reliefMatchDb;
-    if (m.reliefFrames <= 0 || m.reliefBins <= 1 || db.size() < static_cast<size_t> (m.reliefFrames * m.reliefBins))
+    const auto difference = activeTab == 2;
+    const auto& db = activeTab == 0 ? m.reliefReferenceDb : difference ? m.reliefDifferenceDb : m.reliefMatchDb;
+    if (m.reliefFrames <= 0 || m.reliefBins <= 1)
         return;
+    if (db.size() < static_cast<size_t> (m.reliefFrames * m.reliefBins))
+    {
+        if (activeTab != 1)
+            paintNote (g, a, noReferenceNote (m));
+        return;
+    }
 
     const auto w = juce::jmax (1, juce::roundToInt (a.getWidth())), h = juce::jmax (1, juce::roundToInt (a.getHeight()));
     const auto seconds = juce::jmin (m.displaySeconds, m.reliefSeconds);
@@ -280,10 +404,35 @@ void ReliefChart::paintPlot (juce::Graphics& g, juce::Rectangle<float> a)
         {
             const auto frame = juce::jmin (m.reliefFrames - 1, px * framesShown / w);
             const auto v = db[static_cast<size_t> (frame * m.reliefBins + bin)];
-            image.setPixelAt (px, py, std::isfinite (v) ? reliefColour ((v + 90.0f) / 90.0f) : colours::background);
+            image.setPixelAt (px, py, ! std::isfinite (v) ? colours::background
+                                      : difference        ? differenceColour (v / differenceRangeDb)
+                                                          : reliefColour ((v + 90.0f) / 90.0f));
         }
     }
     g.drawImageAt (image, juce::roundToInt (a.getX()), juce::roundToInt (a.getY()));
+
+    if (difference)
+    {
+        // The key, in the top right corner, where the map is usually past the reference's noise floor.
+        const auto box = juce::Rectangle<float> (a.getRight() - 186.0f, a.getY() + 6.0f, 180.0f, 46.0f);
+        g.setColour (colours::panel.withAlpha (0.9f));
+        g.fillRoundedRectangle (box, 4.0f);
+        auto inner = box.reduced (8.0f, 4.0f);
+        g.setFont (font (11.0f));
+        g.setColour (colours::muted);
+        g.drawText ("Match minus reference", inner.removeFromTop (13.0f), juce::Justification::centred);
+        const auto bar = inner.removeFromTop (8.0f).reduced (4.0f, 0.0f);
+        for (int px = 0; px < juce::roundToInt (bar.getWidth()); ++px)
+        {
+            g.setColour (differenceColour (2.0f * (static_cast<float> (px) + 0.5f) / bar.getWidth() - 1.0f));
+            g.fillRect (bar.getX() + static_cast<float> (px), bar.getY(), 1.0f, bar.getHeight());
+        }
+        inner.removeFromTop (2.0f);
+        const auto range = juce::String (juce::roundToInt (differenceRangeDb));
+        g.drawText (juce::String::fromUTF8 ("\xe2\x88\x92") + range + " dB", inner, juce::Justification::centredLeft);
+        g.drawText ("0", inner, juce::Justification::centred);
+        g.drawText ("+" + range + " dB", inner, juce::Justification::centredRight);
+    }
 
     g.setFont (font (11.0f));
     g.setColour (colours::muted);
@@ -306,10 +455,40 @@ SpectrumChart::SpectrumChart() : ChartPanel ("Spectrum", { "Whole", "Direct", "E
 void SpectrumChart::paintPlot (juce::Graphics& g, juce::Rectangle<float> a)
 {
     const auto& m = *model;
-    constexpr float lo = 20.0f, hi = 20000.0f, dbLo = -30.0f, dbHi = 15.0f;
+    // The windows' third octaves swing wider than the whole response, and their caption needs the top line.
+    constexpr float lo = 20.0f, hi = 20000.0f, dbLo = -30.0f;
+    const auto dbHi = activeTab > 0 ? 20.0f : 15.0f;
     drawFrequencyGrid (g, a, lo, hi, { 50.0f, 100.0f, 250.0f, 500.0f, 1000.0f, 2500.0f, 5000.0f, 10000.0f });
     drawValueGrid (g, a, dbLo, dbHi, 10.0f, "");
     const auto map = [&] (float hz, float db) { return juce::Point<float> (logX (hz, lo, hi, a), linY (juce::jlimit (dbLo, dbHi, db), dbLo, dbHi, a)); };
+    if (activeTab > 0)
+    {
+        // A window of each response, at third octaves: few enough points to mark each one, as the decay graph does.
+        const auto& w = m.spectrumWindows[static_cast<size_t> (juce::jlimit (0, 2, activeTab - 1))];
+        const auto accent = accentFor (m);
+        strokeCurve (g, w.frequencyHz, w.referenceDb, map, colours::ink, 1.4f);
+        strokeCurve (g, w.frequencyHz, w.matchDb, map, accent, 1.6f);
+        for (size_t i = 0; i < w.frequencyHz.size(); ++i)
+        {
+            if (i < w.referenceDb.size() && std::isfinite (w.referenceDb[i]))
+            {
+                const auto p = map (w.frequencyHz[i], w.referenceDb[i]);
+                g.setColour (colours::ink);
+                g.drawEllipse (p.x - 3.5f, p.y - 3.5f, 7.0f, 7.0f, 1.3f);
+            }
+            if (i < w.matchDb.size() && std::isfinite (w.matchDb[i]))
+            {
+                const auto p = map (w.frequencyHz[i], w.matchDb[i]);
+                g.setColour (accent);
+                g.fillEllipse (p.x - 2.75f, p.y - 2.75f, 5.5f, 5.5f);
+            }
+        }
+        static const char* const captions[] { "Direct sound: -0.5 to 2.5 ms around the peak, third octaves, dB re 1 kHz",
+                                              "Early reflections: 2.5 to 50 ms after the peak, third octaves, dB re 1 kHz",
+                                              "Late reverb: 50 ms after the peak to the noise floor, third octaves, dB re 1 kHz" };
+        drawCaption (g, a, captions[juce::jlimit (0, 2, activeTab - 1)], juce::Justification::centredLeft);
+        return;
+    }
     // Drawn at about 1/6 octave (a 5-point mean of the 1/24-octave data): finer ripple is unreadable here.
     const auto smooth = [] (const std::vector<float>& v) {
         std::vector<float> out (v.size(), std::numeric_limits<float>::quiet_NaN());
@@ -344,5 +523,18 @@ void NumbersRow::paint (juce::Graphics& g)
         s.setJustification (juce::Justification::centredLeft);
         s.draw (g, r);
     }
+}
+
+juce::String NumbersRow::getTooltip()
+{
+    if (model == nullptr || model->numbers.empty())
+        return {};
+    const auto cell = (static_cast<float> (getWidth()) - 24.0f) / static_cast<float> (model->numbers.size());
+    const auto i = static_cast<int> ((static_cast<float> (getMouseXYRelative().x) - 12.0f) / cell);
+    if (i < 0 || i >= static_cast<int> (model->numbers.size()))
+        return {};
+    const auto& n = model->numbers[static_cast<std::size_t> (i)];
+    return n.tooltip + ": the reverb " + n.match
+           + (n.reference.isNotEmpty() && n.reference != "n/a" ? ", the reference " + n.reference : juce::String());
 }
 } // namespace roommatch::ui

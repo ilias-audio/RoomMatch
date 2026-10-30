@@ -17,9 +17,22 @@ struct ViewModel
     // Header
     juce::String fileName = "No file loaded";
     Source source = Source::impulseResponse;
-    Monitor monitor = Monitor::match;
-    juce::String voiceName = "Voice F";
+    bool kindChosen = false;            // the engineer overrode the impulse-response / recording guess
+    bool kindCanChange = false;         // the file can be matched again as the other kind (it was loaded, not built in)
     juce::String outputText = "0.0 dB";     // the Output control
+
+    // Listening: the Monitor switch and the source chip in the header, the card's player. The editor refreshes it
+    // at 30 Hz on its own (MainView::setTransport), so a moving playhead never redraws the graphs.
+    struct Transport
+    {
+        Monitor monitor = Monitor::match;
+        bool referenceAvailable = true;     // an impulse response loaded in this session
+        juce::String sourceName = "Drums";  // what plays through the plugin in place of its input
+        bool sourcePlaying = false, sourceLoading = false;
+        bool canPlayFile = false, filePlaying = false;
+        float fileSeconds = 0.0f;           // the card's playhead, while the file plays
+    };
+    Transport transport;
 
     // Reference card: the loaded file's envelope (dB, evenly spaced over `cardSeconds`) and, for recordings,
     // the 4 s windows used (start seconds).
@@ -55,9 +68,38 @@ struct ViewModel
     // Spectrum: 1/24-octave power in dB re 1 kHz.
     std::vector<float> spectrumFrequencyHz, spectrumReferenceDb, spectrumMatchDb;
 
+    // The graphs' other tabs.
+    // Energy decay, First 100 ms: the mean power of each 1 ms frame (frame j covers j .. j + 1 ms) in dB re the
+    // reference's loudest frame (the match's own without a reference), floored 60 dB below it. The reference's is
+    // empty without a reference.
+    std::vector<float> earlyReferenceDb, earlyMatchDb;
+    // Relief, Difference: the match's relief minus the reference's, dB, averaged over 1/6 octave in each frame, in
+    // the same layout as reliefMatchDb; NaN where either is masked, empty without a reference.
+    std::vector<float> reliefDifferenceDb;
+    // Spectrum, Direct / Early / Late: third-octave levels in the windows of the colour comparison, measured from
+    // each response's own peak: direct -0.5 .. 2.5 ms (bands from 400 Hz), early 2.5 .. 50 ms (from 100 Hz), late
+    // 50 ms to the reference's noise floor (from 63 Hz). dB re the window's own 1 kHz band, so every window reads
+    // on the Whole tab's axis; NaN for a window too short to measure, or without a reference.
+    struct SpectrumWindow
+    {
+        std::vector<float> frequencyHz, referenceDb, matchDb;
+    };
+    std::array<SpectrumWindow, 3> spectrumWindows;   // direct, early, late
+
     // Numbers row: label, match value, reference value (already formatted).
     struct Number { juce::String label, match, reference, tooltip; };
     std::vector<Number> numbers;
+
+    // Room details: tables the editor formats and the view only lays out. A table without column titles is a list
+    // of label and value.
+    struct Table
+    {
+        juce::String title;
+        juce::StringArray columns;
+        std::vector<juce::StringArray> rows;
+        juce::String note;
+    };
+    std::vector<Table> details;
 
     // Status bar
     juce::String statusLeft, statusRight;
