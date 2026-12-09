@@ -10,6 +10,7 @@
 #include <juce_events/juce_events.h>
 
 #include "Match.h"
+#include "conditioning/Input.hpp"
 
 namespace roommatch::estimator
 {
@@ -35,23 +36,34 @@ public:
     ~Matcher() override;
 
     void matchFile (const juce::File&);
+    /** Matches captured audio as a recording (Listen): `audio` at any rate, `name` for the card. */
+    void matchAudio (conditioning::AudioFile audio, juce::String name);
     bool busy() const noexcept { return working.load(); }
 
     /** The same work on the calling thread (tests and the headless tool). */
     Outcome matchNow (const juce::File&);
+    Outcome matchAudioNow (const conditioning::AudioFile&, const juce::String& name);
 
     /** The file types it reads. */
     static bool canRead (const juce::File&);
 
 private:
+    struct Job
+    {
+        std::optional<juce::File> file;
+        conditioning::AudioFile audio;   // when there is no file
+        juce::String name;
+    };
+
     void run() override;
     void handleAsyncUpdate() override;
     Match work (const juce::File&);
+    Match workAudio (const conditioning::AudioFile&, Match m, bool forceRecording, bool trimmed);
     estimator::Estimator& network();
 
     std::function<void (const Outcome&)> onDone;
     std::mutex lock;
-    std::optional<juce::File> pending;
+    std::optional<Job> pending;
     std::optional<Outcome> finished;
     std::atomic<bool> working { false };
 

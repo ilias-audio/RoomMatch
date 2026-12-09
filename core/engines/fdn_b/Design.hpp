@@ -11,7 +11,8 @@ namespace roommatch::fdnb
 using SectionBank = std::array<dsp::Sos, kSections>;
 using Matrix = std::array<std::array<double, kLines>, kLines>;
 
-/** Delay-line lengths in samples at 48 kHz: d0 * Size, rounded to whole samples (half to even) if asked. */
+/** Delay-line lengths in samples at 48 kHz: d0 * Size * lineScale, kept within kMin/kMaxDelaySamples, rounded to whole
+    samples (half to even) if asked. */
 std::array<double, kLines> delayLengths (const Params&, bool roundDelays);
 
 /** Graphic-EQ sections for command gains in dB (FLAMO's peak and shelf formulas, normalised). */

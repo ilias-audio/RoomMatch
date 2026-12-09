@@ -1,5 +1,6 @@
 #include "Matcher.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -74,10 +75,36 @@ void Matcher::matchFile (const juce::File& file)
 {
     {
         const std::scoped_lock hold (lock);
-        pending = file;
+        pending = Job { file, {}, {} };
     }
     working = true;
     notify();
+}
+
+void Matcher::matchAudio (conditioning::AudioFile audio, juce::String name)
+{
+    {
+        const std::scoped_lock hold (lock);
+        pending = Job { std::nullopt, std::move (audio), std::move (name) };
+    }
+    working = true;
+    notify();
+}
+
+Matcher::Outcome Matcher::matchAudioNow (const conditioning::AudioFile& audio, const juce::String& name)
+{
+    try
+    {
+        Match m;
+        m.name = name;
+        m.fileName = name;
+        m.live = true;
+        return { workAudio (audio, std::move (m), true, false), {} };
+    }
+    catch (const std::exception& e)
+    {
+        return { std::nullopt, juce::String::fromUTF8 (e.what()) };
+    }
 }
 
 Matcher::Outcome Matcher::matchNow (const juce::File& file)
@@ -96,7 +123,7 @@ void Matcher::run()
 {
     while (! threadShouldExit())
     {
-        std::optional<juce::File> job;
+        std::optional<Job> job;
         {
             const std::scoped_lock hold (lock);
             job.swap (pending);
@@ -107,7 +134,7 @@ void Matcher::run()
             wait (-1);
             continue;
         }
-        auto outcome = matchNow (*job);
+        auto outcome = job->file ? matchNow (*job->file) : matchAudioNow (job->audio, job->name);
         {
             const std::scoped_lock hold (lock);
             finished = std::move (outcome);
@@ -171,13 +198,17 @@ Match Matcher::work (const juce::File& file)
     m.name = file.getFileNameWithoutExtension();
     m.fileName = file.getFileName();
     m.path = file.getFullPathName();
-    if (reader->lengthInSamples > length)
-        m.notices.add ("Only the first minute of the file was used.");
+    return workAudio (audio, std::move (m), false, reader->lengthInSamples > length);
+}
 
+Match Matcher::workAudio (const conditioning::AudioFile& audio, Match m, bool forceRecording, bool trimmed)
+{
+    if (trimmed)
+        m.notices.add ("Only the first minute of the file was used.");
     const auto x = conditioning::monoAt48k (audio, conditioning::Channel::left);
-    const auto kind = conditioning::detect (x).kind;
+    const auto kind = forceRecording ? conditioning::Kind::recording : conditioning::detect (x).kind;
     if (kind == conditioning::Kind::silent)
-        throw problem (file.getFileName() + " is silent.");
+        throw problem (m.fileName + " is silent.");
     auto& net = network();
 
     if (kind == conditioning::Kind::impulseResponse)
@@ -219,19 +250,31 @@ Match Matcher::work (const juce::File& file)
     // A recording: the network listens to up to eight 4 s windows of speech.
     const auto windows = conditioning::pickSpeechWindows (x);
     if (windows.starts.empty())
-        throw problem ("No speech was found in " + file.getFileName() + ".");
+        throw problem (m.live ? juce::String ("No speech heard yet: keep talking.")
+                              : "No speech was found in " + m.fileName + ".");
     const auto estimate = net.run (conditioning::windowAudio (x, windows), estimator::Mode::recording);
     m.impulseResponse = false;
     m.network = estimate.params;
     m.networkMs = estimate.milliseconds;
     m.cardEnvelopeDb = envelopeDb (x);
     m.cardSeconds = static_cast<float> (static_cast<double> (x.size()) / fdnb::kFs);
+    {
+        // What Monitor Reference plays for a recording: the recording itself, peak at -6 dBFS.
+        double peak = 1e-9;
+        for (const auto v : x)
+            peak = std::max (peak, std::abs (v));
+        auto heard = std::make_shared<std::vector<float>> (x.size());
+        for (std::size_t i = 0; i < x.size(); ++i)
+            (*heard)[i] = static_cast<float> (0.5 * x[i] / peak);
+        m.recording = std::move (heard);
+    }
     for (const auto s : windows.starts)
         m.cardWindowsSec.push_back (static_cast<float> (static_cast<double> (s) / fdnb::kFs));
     if (windows.shortOfSpeech())
         m.notices.add ("Only " + juce::String (windows.activeSeconds, 1)
                        + " s of speech: the match will be rough. Three seconds or more works best.");
-    m.notices.add ("The network was trained on speech: music or singing may match poorly.");
+    if (! m.live)
+        m.notices.add ("The network was trained on speech: music or singing may match poorly.");
     return m;
 }
 } // namespace roommatch::plugin

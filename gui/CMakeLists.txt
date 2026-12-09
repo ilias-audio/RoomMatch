@@ -15,7 +15,13 @@ target_sources(roommatch_gui INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/Theme.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Charts.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Controls.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/HeaderBar.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/RoomCard.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/MainView.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/EnginePage.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/EngineBlocks.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/LearnPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/LearnSketches.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/GraphData.cpp)
 target_include_directories(roommatch_gui INTERFACE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(roommatch_gui INTERFACE roommatch_gui_assets roommatch_core)

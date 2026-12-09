@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "dsp/Convolver.hpp"
+#include "dsp/StreamingFir.hpp"
 #include "engines/fdn_b/Design.hpp"
 #include "engines/fdn_b/Processor.hpp"
 #include "engines/fdn_b/tables/early_reflections.inc"
@@ -114,4 +115,27 @@ TEST_CASE ("rt CPU: real-time factor at 48 kHz for blocks of 64 and 256, and the
                                   << 100.0 * convolvers.total / kSeconds << " % of a core = "
                                   << 100.0 * convolvers.total / engine.total << " % of the engine");
         }
+}
+
+TEST_CASE ("rt CPU: Monitor Reference, a 4 s impulse response streamed at 48 kHz" * doctest::skip())
+{
+    // What the plugin adds when it plays the measured room beside the reverb: the reference convolver runs all the
+    // time so that switching to it is instant.
+    constexpr double kSeconds = 20.0;
+    const auto samples = static_cast<std::size_t> (kSeconds * 48000.0);
+    const auto x = rmtest::toFloat (rmtest::uniformNoise (samples, 62, 0.1));
+    const auto taps = rmtest::uniformNoise (static_cast<std::size_t> (roommatch::fdnb::kIrLength), 63, 0.01);
+    for (const int block : { 64, 256 })
+    {
+        std::vector<float> out (static_cast<std::size_t> (block));
+        const auto t = measure (samples, block, [&] {
+            auto fir = std::make_unique<roommatch::dsp::StreamingFir>();
+            fir->prepare (roommatch::fdnb::kIrLength);
+            fir->setTaps (taps);
+            return fir;
+        }, [&] (roommatch::dsp::StreamingFir& fir, std::size_t i) { fir.process (x.data() + i, out.data(), block); });
+        const auto period = block / 48000.0;
+        MESSAGE ("Reference convolver, blocks of " << block << ": " << 100.0 * t.total / kSeconds << " % of a core; slowest callback "
+                                                   << 100.0 * t.worst / period << " % of the budget");
+    }
 }

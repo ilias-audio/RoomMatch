@@ -7,7 +7,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
 endif()
 
-project(AutoRoomMatch VERSION 0.1.0 LANGUAGES C CXX)
+project(AutoRoomMatch VERSION 0.2.0 LANGUAGES C CXX)
 
 # The one rename point: hosts, bundles, the bundle id and the settings file all derive from it.
 set(PRODUCT_NAME "AutoRoomMatch" CACHE STRING "Product name shown in hosts")

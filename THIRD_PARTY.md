@@ -9,6 +9,7 @@
 | nlohmann/json | 3.11.3 | MIT | `external/nlohmann` |
 | Source Sans 3 | 3.052 | SIL Open Font License 1.1 | `assets/fonts` (embedded in the binary) |
 | Example room audio | | CC BY 4.0 | `assets/examples` (embedded; credits in `assets/examples/CREDITS.md`) |
+| Audition voice (CSTR VCTK Corpus 0.92, speaker p225) | 0.92 | CC BY 4.0 | `assets/audition` (embedded; credits in `assets/audition/CREDITS.md`) |
 | ONNX Runtime | 1.31.0 | MIT | downloaded and hash-checked by `cmake/OnnxRuntime.cmake` (not in the repo); its library ships inside the plugin |
 
 Added as the work proceeds: r8brain-free-src (MIT), and more demo audio, credited next to it.

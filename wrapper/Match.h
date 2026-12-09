@@ -21,6 +21,9 @@ struct Match
     std::optional<fdnb::Params> fineTuned;
     std::shared_ptr<const std::vector<double>> reference;     // 48 kHz, unit energy over its first 4 s; none for a
                                                               // recording (or a session whose file is gone)
+    std::shared_ptr<const std::vector<float>> recording;      // a recording as heard (48 kHz mono, peak -6 dBFS): what
+                                                              // Monitor Reference plays for a match without an IR
+    bool live = false;                                        // matched from the live input (Listen)
     // The reference card: the loaded file's 10 ms envelope (dB re its loudest frame) and the 4 s windows the network
     // heard (start, seconds).
     std::vector<float> cardEnvelopeDb;

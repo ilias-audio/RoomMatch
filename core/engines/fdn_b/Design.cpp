@@ -53,7 +53,10 @@ std::array<double, kLines> delayLengths (const Params& p, bool roundDelays)
     std::array<double, kLines> d {};
     for (int i = 0; i < kLines; ++i)
     {
-        d[static_cast<std::size_t> (i)] = tables::kDelays48k[i] * p.size;
+        const auto k = static_cast<std::size_t> (i);
+        d[k] = tables::kDelays48k[i] * p.size * p.lineScale[k];   // exactly d0 * Size at the model's lineScale 1
+        if (d[k] < kMinDelaySamples || d[k] > kMaxDelaySamples)   // never at the model's Size range
+            d[k] = std::clamp (d[k], kMinDelaySamples, kMaxDelaySamples);
         if (roundDelays)
             d[static_cast<std::size_t> (i)] = std::nearbyint (d[static_cast<std::size_t> (i)]);  // half to even
     }
