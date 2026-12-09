@@ -1,7 +1,10 @@
 // Runs the plugin's processor and editor without a host or a display:  plugin_snapshot <out-dir> [scale]
-// Checks the audio (at the match, the plugin's output is the reverb's impulse response; From input with Mix at 0
-// is the dry signal), the match coming back bit for bit after a host-style reset, and the saved state's round
-// trip; then times a graph update and writes PNGs of the editor. Exit code 1 if a check fails.
+// Checks the audio (at the match, the plugin's output is the reverb's impulse response; Monitor Reference plays the
+// measured impulse response and Dry the input; From input with Mix at 0 is the dry signal; edited delay lines,
+// decay bands, mixing angles and tone give the offline render of the edited set, and a live drag stays finite; the
+// built-in audition sources play), the match coming back bit for bit after a host-style reset, the saved state's
+// round trip, dropped files and Listen (the live input matched as it plays); then times a graph update and writes
+// PNGs of every page of the editor. Exit code 1 if a check fails.
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -58,6 +61,62 @@ bool writeWav (const juce::File& f, const std::vector<float>& x)
     return writer != nullptr && writer->writeFromFloatArrays (channels, 1, static_cast<int> (x.size()));
 }
 
+/** Runs `n` samples of `input` (silence past its end) through the plugin in blocks of 256, both channels fed the
+    same signal; returns the left output. */
+std::vector<double> run (RoomMatchProcessor& p, const std::vector<float>& input, std::size_t n)
+{
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> buffer (2, 256);
+    std::vector<double> got (n);
+    for (std::size_t start = 0; start < n; start += 256)
+    {
+        buffer.clear();
+        for (std::size_t i = 0; i < 256 && start + i < input.size(); ++i)
+            for (int ch = 0; ch < 2; ++ch)
+                buffer.setSample (ch, static_cast<int> (i), input[start + i]);
+        p.processBlock (buffer, midi);
+        for (std::size_t i = 0; i < 256 && start + i < n; ++i)
+            got[start + i] = buffer.getSample (0, static_cast<int> (i));
+    }
+    return got;
+}
+
+std::vector<double> impulseThrough (RoomMatchProcessor& p, std::size_t n)
+{
+    return run (p, { 1.0f }, n);
+}
+
+double relL2 (const std::vector<double>& got, const std::vector<double>& want)
+{
+    double num = 0.0, den = 0.0;
+    for (std::size_t i = 0; i < std::min (got.size(), want.size()); ++i)
+    {
+        num += (got[i] - want[i]) * (got[i] - want[i]);
+        den += want[i] * want[i];
+    }
+    return std::sqrt (num / std::max (den, 1e-300));
+}
+
+/** The plugin's reverb for a knob set, offline: the render with the real-time output FIR (the engine's P1). */
+std::vector<double> offlineReverb (const roommatch::fdnb::Params& params, std::size_t n)
+{
+    auto flat = params;
+    flat.eq3Db = {};
+    flat.edgeHz = 23000.0;
+    auto want = roommatch::dsp::convolve (roommatch::fdnb::renderImpulse (flat, {}, static_cast<int> (n), false),
+                                          roommatch::fdnb::realtimeOutputFir (params));
+    want.resize (n);
+    return want;
+}
+
+double peak (const std::vector<double>& x)
+{
+    auto m = 0.0;
+    for (const auto v : x)
+        m = std::max (m, std::abs (v));
+    return m;
+}
+
 nlohmann::json loadJson (const juce::File& f)
 {
     return nlohmann::json::parse (f.loadFileAsString().toStdString());
@@ -99,35 +158,46 @@ int main (int argc, char** argv)
     processor.setPlayConfigDetails (2, 2, 48000.0, 256);
     processor.prepareToPlay (48000.0, 256);
     juce::MidiBuffer midi;
+    const auto n = static_cast<std::size_t> (roommatch::fdnb::kIrLength);
     {
         // An impulse through the plugin, against the offline render with the real-time output FIR (the engine's P1).
-        const auto n = static_cast<std::size_t> (roommatch::fdnb::kIrLength);
-        std::vector<double> got (n);
-        juce::AudioBuffer<float> buffer (2, 256);
-        for (std::size_t start = 0; start < n; start += 256)
+        const auto err = relL2 (impulseThrough (processor, n), offlineReverb (processor.activeBase(), n));
+        std::printf ("     plugin output vs the offline render: rel L2 %.2e\n", err);
+        check (err <= 1e-5, "at the match, the plugin's output is the reverb's impulse response");
+    }
+    {
+        // Monitor Reference: the input convolved with the measured impulse response; Dry: the input as it is. The
+        // switches cross-fade over 20 ms, so each is checked after 0.1 s of silence.
+        set (processor, param::monitor, 0.0f);
+        run (processor, {}, 4800);
+        const auto& reference = *processor.match().reference;
+        const auto want = std::vector<double> (reference.begin(), reference.begin() + static_cast<long> (std::min (n, reference.size())));
+        const auto heard = impulseThrough (processor, want.size());
+        const auto err = relL2 (heard, want);
+        std::printf ("     Monitor Reference vs the measured impulse response: rel L2 %.2e\n", err);
+        if (err > 1e-5)
         {
-            buffer.clear();
-            if (start == 0)
-                for (int ch = 0; ch < 2; ++ch)
-                    buffer.setSample (ch, 0, 1.0f);
-            processor.processBlock (buffer, midi);
-            for (std::size_t i = 0; i < 256 && start + i < n; ++i)
-                got[start + i] = buffer.getSample (0, static_cast<int> (i));
+            const auto at = [] (const std::vector<double>& x) {
+                return std::distance (x.begin(), std::max_element (x.begin(), x.end(), [] (double a, double b) { return std::abs (a) < std::abs (b); }));
+            };
+            double eh = 0.0, ew = 0.0;
+            for (std::size_t i = 0; i < want.size(); ++i)
+            {
+                eh += heard[i] * heard[i];
+                ew += want[i] * want[i];
+            }
+            std::printf ("     heard vs measured: peak at sample %ld vs %ld; energy %.4g vs %.4g; first samples %.4g %.4g %.4g vs %.4g %.4g %.4g\n",
+                         static_cast<long> (at (heard)), static_cast<long> (at (want)), eh, ew, heard[0], heard[1], heard[2], want[0], want[1], want[2]);
         }
-        auto flat = processor.activeBase();
-        flat.eq3Db = {};
-        flat.edgeHz = 23000.0;
-        auto want = roommatch::dsp::convolve (roommatch::fdnb::renderImpulse (flat, {}, static_cast<int> (n), false),
-                                              roommatch::fdnb::realtimeOutputFir (processor.activeBase()));
-        want.resize (n);
-        double num = 0.0, den = 0.0;
-        for (std::size_t i = 0; i < n; ++i)
-        {
-            num += (got[i] - want[i]) * (got[i] - want[i]);
-            den += want[i] * want[i];
-        }
-        std::printf ("     plugin output vs the offline render: rel L2 %.2e\n", std::sqrt (num / den));
-        check (std::sqrt (num / den) <= 1e-5, "at the match, the plugin's output is the reverb's impulse response");
+        check (err <= 1e-5, "Monitor Reference plays the measured impulse response");
+
+        set (processor, param::monitor, 2.0f);
+        run (processor, {}, 4800);
+        const auto dry = impulseThrough (processor, 4800);
+        check (juce::exactlyEqual (dry[0], 1.0) && juce::exactlyEqual (peak (std::vector<double> (dry.begin() + 1, dry.end())), 0.0),
+               "Monitor Dry plays the input as it is");
+        set (processor, param::monitor, 1.0f);
+        run (processor, {}, 4800);
     }
     {
         // From input with Mix at 0: once the 20 ms glides settle, exactly the dry signal.
@@ -151,6 +221,73 @@ int main (int argc, char** argv)
         check (juce::exactlyEqual (worst, 0.0f), "Direct mode From input with Mix at 0 gives the dry signal");
         resetAll (processor);
         processor.updateEngine();
+    }
+
+    {
+        // The engine's own parameters: a longer delay line, a longer 2 kHz band, a wider mixing angle, a darker
+        // 4 kHz octave, a quieter line output. After a host-style reset (prepareToPlay, no glide) the plugin plays
+        // the offline render of the edited set.
+        set (processor, "lineDelay3", 2.0f);
+        set (processor, "decayBand5", 1.5f);
+        set (processor, "angle1", 15.0f);
+        set (processor, "toneBand6", -6.0f);
+        set (processor, "lineOut4", -9.0f);
+        set (processor, "earlyLength", 2.0f);
+        processor.prepareToPlay (48000.0, 256);
+        const auto edited = roommatch::fdnb::applyControls (processor.activeBase(), roommatch::plugin::readControls (processor.parameters()));
+        const auto err = relL2 (impulseThrough (processor, n), offlineReverb (edited, n));
+        std::printf ("     edited engine parameters, plugin vs offline render: rel L2 %.2e\n", err);
+        check (err <= 1e-5, "edited delay lines, bands, angles, tone and early reflections play as the offline render");
+
+        // A live drag: delay line 4 swept from x0.5 to x3 over one second while noise plays, 60 updates a second.
+        juce::Random random (7);
+        juce::AudioBuffer<float> buffer (2, 256);
+        auto worst = 0.0f;
+        auto finite = true;
+        for (int block = 0; block < 400; ++block)
+        {
+            if (block % 3 == 0 && block < 190)
+            {
+                set (processor, "lineDelay3", 0.5f + 2.5f * static_cast<float> (block) / 190.0f);
+                processor.updateEngine();
+            }
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                    buffer.setSample (ch, i, 0.1f * (random.nextFloat() * 2.0f - 1.0f));
+            processor.processBlock (buffer, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 256; ++i)
+                {
+                    finite = finite && std::isfinite (buffer.getSample (ch, i));
+                    worst = std::max (worst, std::abs (buffer.getSample (ch, i)));
+                }
+        }
+        std::printf ("     delay line dragged while noise plays: peak %.2f\n", static_cast<double> (worst));
+        check (finite && worst < 4.0f, "dragging a delay line while audio plays stays finite and bounded");
+        resetAll (processor);
+        processor.prepareToPlay (48000.0, 256);
+    }
+    {
+        // Audition: the built-in sources play with no input (Dry shows the source itself).
+        set (processor, param::monitor, 2.0f);
+        set (processor, param::audition, 1.0f);
+        run (processor, {}, 4800);
+        const auto voice = peak (run (processor, {}, 96000));
+        set (processor, param::audition, 3.0f);
+        run (processor, {}, 4800);
+        const auto clicks = run (processor, {}, 4 * 48000 + 10);
+        const auto count = std::count_if (clicks.begin(), clicks.end(), [] (double v) { return ! juce::exactlyEqual (v, 0.0); });
+        set (processor, param::monitor, 1.0f);
+        set (processor, param::audition, 2.0f);
+        run (processor, {}, 4800);
+        const auto drums = peak (run (processor, {}, 96000));
+        std::printf ("     audition peaks: voice %.2f, drums through the reverb %.2f; %d clicks in 4 s\n", voice, drums,
+                     static_cast<int> (count));
+        check (voice > 0.3 && voice < 1.0, "Audition Voice plays the built-in voice");
+        check (count == 2, "Audition Clicks plays a click every 2 s");
+        check (drums > 0.05, "Audition Drums plays through the reverb");
+        resetAll (processor);
+        processor.prepareToPlay (48000.0, 256);
     }
 
     // A host resets through the 0..1 scale; the controls must still leave the match bit for bit.
@@ -196,17 +333,39 @@ int main (int argc, char** argv)
             std::printf ("     knobs + graphs %.0f ms, %d x %d\n", ms, image.getWidth(), image.getHeight());
         };
 
-        shoot ("01_match_fine_tuned.png");
+        using roommatch::ui::Page;
+        auto& view = editor->mainView();
+        shoot ("01_room_fine_tuned.png");
         processor.setFineTune (false);
-        shoot ("02_match_network_only.png");
+        shoot ("02_room_network_only.png");
         processor.setFineTune (true);
-        set (processor, param::decay, 2.0f);
-        shoot ("03_decay_x2.png");
-        set (processor, param::decay, 1.0f);
-        set (processor, param::trebleDecay, 0.4f);
-        set (processor, param::size, 1.5f);
-        set (processor, param::directMode, 1.0f);
-        shoot ("04_treble_x0.4_size_150_direct_from_input.png");
+        set (processor, "decayBand0", 1.8f);
+        set (processor, "decayBand7", 0.5f);
+        set (processor, param::size, 1.3f);
+        shoot ("03_room_edited.png");
+        view.setPage (Page::engine);
+        shoot ("04_engine_edited.png");
+        resetAll (processor);
+        set (processor, "lineDelay2", 2.5f);
+        set (processor, "angle0", -30.0f);
+        set (processor, "toneBand7", -8.0f);
+        shoot ("05_engine_lines.png");
+        resetAll (processor);
+        view.setPage (Page::analysis);
+        shoot ("06_analysis.png");
+        view.setPage (Page::room);
+        view.setLearnOpen (true);
+        view.learn().setStep (2);
+        shoot ("07_learn.png");
+        view.setLearnOpen (false);
+        set (processor, param::monitor, 0.0f);
+        set (processor, param::audition, 1.0f);
+        editor->setSize (1512, 900);
+        shoot ("08_room_1512x900_reference_voice.png");
+        editor->setSize (960, 620);
+        shoot ("09_room_960x620.png");
+        editor->setSize (1280, 800);
+        resetAll (processor);
         processor.editorBeingDeleted (base.get());   // a host's wrapper does this before deleting the editor
     }
 
@@ -214,6 +373,9 @@ int main (int argc, char** argv)
     resetAll (processor);
     set (processor, param::late, -4.5f);
     set (processor, param::highCut, 8000.0f);
+    set (processor, "lineDelay5", 1.7f);
+    set (processor, "toneBand2", 3.0f);
+    set (processor, param::audition, 2.0f);
     processor.setFineTune (false);
     juce::MemoryBlock blob;
     processor.getStateInformation (blob);
@@ -266,7 +428,7 @@ int main (int argc, char** argv)
                          m.networkMs, m.fineTuneMs, netErr, ftErr);
             check (netErr <= 1e-3, "the network's knobs for the dropped file are the bundle's golden ones (ONNX Runtime vs PyTorch)");
             check (ftErr <= 0.02, "its Fine-tune lands on the reference's decay (shelf guard on here, off in the reference)");
-            snap ("05_dropped_impulse_response.png");
+            snap ("10_dropped_impulse_response.png");
 
             juce::MemoryBlock session;
             dropped.getStateInformation (session);
@@ -285,12 +447,46 @@ int main (int argc, char** argv)
                "a dropped voice recording is matched from its speech windows");
         if (voiceOk)
         {
-            const auto& m = dropped.match();
+            const auto m = dropped.match();   // a copy: Listen replaces the match below
             std::printf ("     voice: %d windows, network %.0f ms, mid decay %.2f s\n", static_cast<int> (m.cardWindowsSec.size()),
                          m.networkMs, 0.5 * (m.network.rt60[3] + m.network.rt60[4]));
             out.getChildFile ("voice_match.json").replaceWithText (nlohmann::json { { "params", roommatch::plugin::paramsToJson (m.network) },
                                                                                    { "edge_hz", m.network.edgeHz } }.dump());
-            snap ("06_dropped_voice.png");
+            snap ("11_dropped_voice.png");
+
+            // Listen: the same voice played into the plugin as live input, matched every 4 s as it plays (the headless
+            // tool drains and matches by hand; in a host the processor's timer does both).
+            const auto clip = readFloats (golden.getChildFile ("voice_p227_r04_k3.f32"));
+            dropped.setListening (true);
+            check (dropped.isListening(), "Listen starts");
+            bool liveOk = false;
+            int matches = 0;
+            for (std::size_t start = 0; start < clip.size(); start += 4 * 48000)
+            {
+                const auto end = std::min (clip.size(), start + 4 * 48000);
+                run (dropped, std::vector<float> (clip.begin() + static_cast<long> (start), clip.begin() + static_cast<long> (end)),
+                     end - start);
+                liveOk = dropped.listenMatchNow();
+                matches += liveOk ? 1 : 0;
+                std::printf ("     Listen after %.1f s: %s (%d windows, mid decay %.2f s)\n", dropped.listenSeconds(),
+                             liveOk ? "matched" : dropped.matchStatus().toRawUTF8(),
+                             static_cast<int> (dropped.match().cardWindowsSec.size()),
+                             0.5 * (dropped.match().network.rt60[3] + dropped.match().network.rt60[4]));
+            }
+            const auto& live = dropped.match();
+            const auto liveErr = worstRel (live.network.rt60, m.network.rt60);
+            std::printf ("     live match vs the same audio dropped as a file: decay knobs %.2e (rel)\n", liveErr);
+            check (liveOk && live.live && ! live.impulseResponse && matches >= 2,
+                   "Listen matches the live input as a recording, again as it hears more");
+            check (liveErr <= 1e-3, "after the whole clip, the live match equals the match of the same audio as a file");
+            set (dropped, param::monitor, 0.0f);
+            run (dropped, {}, 4800);
+            const auto heardBack = peak (run (dropped, {}, 48000));
+            set (dropped, param::monitor, 1.0f);
+            std::printf ("     Monitor Reference after Listen: peak %.2f\n", heardBack);
+            check (dropped.referencePlayable() && heardBack > 0.1, "Monitor Reference plays the heard recording");
+            snap ("12_listening.png");
+            dropped.setListening (false);
         }
     }
 

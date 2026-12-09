@@ -1,268 +1,344 @@
 #include "MainView.hpp"
 
 #include <cmath>
+#include <cstring>
 
 namespace roommatch::ui
 {
 namespace
 {
-constexpr int gap = 8;
+constexpr int headerHeight = 56;
+constexpr int statusHeight = 28;
+constexpr int knobHeight = 128;
+constexpr int cardWidth = 272;
+constexpr int learnWidth = 380;
+constexpr int numbersRowHeight = 44;
 
-juce::Colour accentFor (const ViewModel& m)
+// Exact comparisons: bit for bit, so NaN (not measured) equals NaN and an unchanged vector never reads as new data.
+bool same (const std::vector<float>& a, const std::vector<float>& b)
 {
-    return m.source == ViewModel::Source::impulseResponse ? colours::fromIr : colours::fromRecording;
+    return a.size() == b.size() && (a.empty() || std::memcmp (a.data(), b.data(), a.size() * sizeof (float)) == 0);
 }
 
-void drawChip (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, juce::Colour c, bool filled)
+template <std::size_t N>
+bool same (const std::array<float, N>& a, const std::array<float, N>& b)
 {
-    g.setColour (filled ? c.withAlpha (0.22f) : colours::background);
-    g.fillRoundedRectangle (r, r.getHeight() / 2.0f);
-    g.setColour (filled ? c : colours::gridStrong);
-    g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() / 2.0f, 1.0f);
-    g.setColour (filled ? colours::ink : colours::muted);
-    g.setFont (font (13.0f, filled ? Weight::semibold : Weight::regular));
-    g.drawText (text, r, juce::Justification::centred);
+    return std::memcmp (a.data(), b.data(), N * sizeof (float)) == 0;
 }
 
-void drawButton (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, juce::Colour c, bool primary)
+bool same (float a, float b)
 {
-    g.setColour (primary ? c : colours::background);
-    g.fillRoundedRectangle (r, 5.0f);
-    if (! primary)
-    {
-        g.setColour (colours::gridStrong);
-        g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
-    }
-    g.setColour (primary ? colours::background : colours::ink);
-    g.setFont (font (14.0f, Weight::semibold));
-    g.drawText (text, r, juce::Justification::centred);
+    return std::memcmp (&a, &b, sizeof a) == 0;
+}
+
+bool same (const ViewModel::Param* a, const ViewModel::Param* b)
+{
+    if (a == nullptr || b == nullptr)
+        return a == b;
+    return same (a->value, b->value) && same (a->lo, b->lo) && same (a->hi, b->hi) && same (a->neutral, b->neutral)
+           && a->text == b->text && a->logScale == b->logScale && a->fromMatch == b->fromMatch;
+}
+
+bool sameNumbers (const std::vector<ViewModel::Number>& a, const std::vector<ViewModel::Number>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].label != b[i].label || a[i].match != b[i].match || a[i].reference != b[i].reference || a[i].tooltip != b[i].tooltip)
+            return false;
+    return true;
 }
 } // namespace
+
+// ------------------------------------------------------------------------------------------- LearnFrame
+
+MainView::LearnFrame::LearnFrame()
+{
+    setInterceptsMouseClicks (false, true);
+}
+
+void MainView::LearnFrame::resized()
+{
+    for (auto* c : getChildren())
+        c->setBounds (getLocalBounds().reduced (margin));
+    shadow = {};
+}
+
+void MainView::LearnFrame::paint (juce::Graphics& g)
+{
+    if (! shadow.isValid() && getWidth() > 2 * margin && getHeight() > 2 * margin)
+    {
+        // Rendered once per size: a blur is too slow to redo whenever the panel repaints.
+        shadow = juce::Image (juce::Image::ARGB, getWidth(), getHeight(), true);
+        juce::Graphics sg (shadow);
+        juce::Path p;
+        p.addRoundedRectangle (getLocalBounds().reduced (margin).toFloat(), 10.0f);
+        juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 22, { -4, 6 }).drawForPath (sg, p);
+    }
+    if (shadow.isValid())
+        g.drawImageAt (shadow, 0, 0);
+}
+
+// ------------------------------------------------------------------------------------------- MainView
 
 MainView::MainView()
 {
     setLookAndFeel (&lookAndFeel);
-    for (auto* c : std::initializer_list<juce::Component*> { &decay, &energy, &relief, &spectrum, &numbers, &knobStrip })
-        addAndMakeVisible (c);
+    setOpaque (true);
+    addAndMakeVisible (stage);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &header, &card, &decay, &energy, &numbers, &knobStrip })
+        stage.addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &relief, &spectrum, &enginePage, &learnFrame })
+        stage.addChildComponent (c);
+    learnFrame.addChildComponent (learnPanel);
+
+    const auto forward = [this] (const juce::String& id, float v, Gesture g) { edit (id, v, g); };
+    header.onEdit = forward;
+    knobStrip.onEdit = forward;
+    decay.onEdit = forward;
+    enginePage.onEdit = forward;
+    learnPanel.onEdit = forward;
+
+    header.onPage = [this] (Page p) { setPage (p); };
+    header.onLearn = [this] { setLearnOpen (! isLearnOpen()); };
+    header.onListen = [this] {
+        if (onListen != nullptr)
+            onListen();
+    };
+    card.onMatchButton = [this] {
+        if (onMatchButton != nullptr)
+            onMatchButton();
+    };
+    card.onResetToMatch = [this] {
+        if (onResetToMatch != nullptr)
+            onResetToMatch();
+    };
+    card.onExample = [this] (int index) {
+        if (onExample != nullptr)
+            onExample (index);
+    };
+    card.onFineTuneChange = [this] (bool on) {
+        if (onFineTuneChange != nullptr)
+            onFineTuneChange (on);
+    };
+    decay.onResetParameter = [this] (const juce::String& id) {
+        if (onResetParameter != nullptr)
+            onResetParameter (id);
+    };
+    learnPanel.onClose = [this] { setLearnOpen (false); };
+    learnPanel.onShowPage = [this] (Page p) { setPage (p); };
+    learnPanel.onListen = [this] {
+        if (onListen != nullptr)
+            onListen();
+    };
+
+    for (auto* chart : std::initializer_list<ChartPanel*> { &decay, &energy, &relief, &spectrum })
+        chart->setModel (&model);
+    numbers.setModel (&model);
+    card.setModel (&model);
+    enginePage.setModel (&model);
+    learnPanel.setModel (&model);
+
+    // Tooltips live inside the scaled stage, so they scale with the rest of the interface.
+    tooltips = std::make_unique<juce::TooltipWindow> (&stage, 600);
+
+    header.setPage (page);
     setSize (defaultWidth, defaultHeight);
 }
 
 MainView::~MainView()
 {
+    tooltips.reset();
     setLookAndFeel (nullptr);
+}
+
+void MainView::edit (const juce::String& id, float value, Gesture g)
+{
+    if (onEdit != nullptr)
+        onEdit (id, value, g);
 }
 
 void MainView::setModel (const ViewModel& m)
 {
+    // What changed, by the parts of the interface that draw it.
+    const auto all = ! hasModel || m.source != model.source;
+    bool decayBands = true;
+    for (int k = 0; k < 9 && decayBands; ++k)
+    {
+        const auto id = "decayBand" + juce::String (k);
+        decayBands = same (m.param (id), model.param (id));
+    }
+    const auto decayChanged = all || ! decayBands || ! same (m.decayKnob, model.decayKnob) || ! same (m.decayKnobAtMatch, model.decayKnobAtMatch)
+                              || ! same (m.decayMeasured, model.decayMeasured) || ! same (m.decayReference, model.decayReference);
+    const auto timeChanged = ! same (m.displaySeconds, model.displaySeconds);
+    const auto energyChanged = all || timeChanged || ! same (m.edcTimeSec, model.edcTimeSec) || ! same (m.edcReferenceDb, model.edcReferenceDb)
+                               || ! same (m.edcMatchDb, model.edcMatchDb) || ! same (m.noiseFloorSec, model.noiseFloorSec);
+    const auto reliefData = all || m.reliefFrames != model.reliefFrames || m.reliefBins != model.reliefBins
+                            || ! same (m.reliefSeconds, model.reliefSeconds) || ! same (m.reliefFrequencyHz, model.reliefFrequencyHz)
+                            || ! same (m.reliefMatchDb, model.reliefMatchDb) || ! same (m.reliefReferenceDb, model.reliefReferenceDb);
+    const auto spectrumChanged = all || ! same (m.spectrumFrequencyHz, model.spectrumFrequencyHz)
+                                 || ! same (m.spectrumReferenceDb, model.spectrumReferenceDb) || ! same (m.spectrumMatchDb, model.spectrumMatchDb);
+    const auto numbersChanged = all || ! sameNumbers (m.numbers, model.numbers);
+    const auto cardChanged = all || m.fileName != model.fileName || ! same (m.cardEnvelopeDb, model.cardEnvelopeDb)
+                             || ! same (m.cardSeconds, model.cardSeconds) || ! same (m.cardWindowsSec, model.cardWindowsSec)
+                             || m.cardNote != model.cardNote || m.cardInfo != model.cardInfo || m.fineTuneOn != model.fineTuneOn
+                             || m.fineTuneAvailable != model.fineTuneAvailable || m.notices != model.notices
+                             || m.examples != model.examples || m.exampleIndex != model.exampleIndex;
+    const auto statusChanged = all || m.statusLeft != model.statusLeft || m.statusRight != model.statusRight;
+    const auto relayout = m.numbers.size() != model.numbers.size();
+
     model = m;
-    for (auto* chart : std::initializer_list<ChartPanel*> { &decay, &energy, &relief, &spectrum })
-        chart->setModel (&model);
-    numbers.setModel (&model);
-    knobStrip.setAccent (accentFor (model));
-    repaint();
+    hasModel = true;
+    if (relayout)
+        layout();
+
+    header.setModel (model);
+    knobStrip.setModel (model);
+    if (cardChanged)
+        card.setModel (&model);
+    if (decayChanged)
+        decay.repaint();
+    if (energyChanged)
+        energy.repaint();
+    if (reliefData)
+        relief.dataChanged();
+    else if (timeChanged)
+        relief.repaint();
+    if (spectrumChanged)
+        spectrum.repaint();
+    if (numbersChanged)
+        numbers.repaint();
+    if (statusChanged)
+        stage.repaint (statusArea);
+    enginePage.setModel (&model);
+    learnPanel.setModel (&model);
+}
+
+void MainView::setPage (Page p)
+{
+    page = p;
+    header.setPage (p);
+    layout();
+    stage.repaint();
+}
+
+void MainView::setLearnOpen (bool open)
+{
+    learnPanel.setVisible (open);
+    learnFrame.setVisible (open);
+    header.setLearnOpen (open);
+    if (open)
+        learnFrame.toFront (false);
+    tooltips->toFront (false);
+}
+
+std::vector<juce::Slider*> MainView::parameterSliders()
+{
+    std::vector<juce::Slider*> out;
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c) {
+        for (auto* child : c.getChildren())
+        {
+            if (auto* s = dynamic_cast<juce::Slider*> (child); s != nullptr && s->getComponentID().isNotEmpty())
+                out.push_back (s);
+            walk (*child);
+        }
+    };
+    walk (*this);
+    return out;
 }
 
 void MainView::resized()
 {
-    auto area = getLocalBounds().reduced (gap);
-    headerArea = area.removeFromTop (44);
-    statusArea = area.removeFromBottom (26);
-    area.removeFromBottom (gap);
-    knobStrip.setBounds (area.removeFromBottom (138));
-    area.removeFromBottom (gap);
-    area.removeFromTop (gap);
+    const auto w = static_cast<float> (getWidth()), h = static_cast<float> (getHeight());
+    uiScale = juce::jlimit (0.75f, 2.0f, juce::jmin (w / static_cast<float> (defaultWidth), h / static_cast<float> (defaultHeight)));
+    stage.setTransform (juce::AffineTransform::scale (uiScale));
+    stage.setBounds (0, 0, static_cast<int> (std::ceil (w / uiScale)), static_cast<int> (std::ceil (h / uiScale)));
+    layout();
+}
 
-    cardArea = area.removeFromLeft (264);
-    area.removeFromLeft (gap);
-    numbers.setBounds (area.removeFromBottom (38));
-    area.removeFromBottom (gap);
+void MainView::layout()
+{
+    auto area = stage.getLocalBounds();
+    header.setBounds (area.removeFromTop (headerHeight));
+    statusArea = area.removeFromBottom (statusHeight);
+    auto content = area.reduced (spacing);
 
-    auto top = area.removeFromTop ((area.getHeight() - gap) / 2);
-    area.removeFromTop (gap);
-    const auto half = (top.getWidth() - gap) / 2;
-    decay.setBounds (top.removeFromLeft (half));
-    energy.setBounds (top.withTrimmedLeft (gap));
-    relief.setBounds (area.removeFromLeft (half));
-    spectrum.setBounds (area.withTrimmedLeft (gap));
+    const auto room = page == Page::room, analysis = page == Page::analysis, engine = page == Page::engine;
+    knobStrip.setVisible (! engine);
+    card.setVisible (room);
+    decay.setVisible (! engine);
+    energy.setVisible (! engine);
+    numbers.setVisible (! engine);
+    relief.setVisible (analysis);
+    spectrum.setVisible (analysis);
+    enginePage.setVisible (engine);
+
+    if (! engine)
+    {
+        knobStrip.setBounds (content.removeFromBottom (knobHeight));
+        content.removeFromBottom (spacing);
+    }
+
+    if (room)
+    {
+        // The card, then the decay chart (it takes any extra width) and a column of energy decay over the numbers.
+        card.setBounds (content.removeFromLeft (cardWidth));
+        content.removeFromLeft (spacing);
+        auto column = content.removeFromRight (juce::jlimit (340, 480, juce::roundToInt (0.38f * static_cast<float> (content.getWidth()))));
+        content.removeFromRight (spacing);
+        decay.setBounds (content);
+        decay.setShowHint (true);
+        numbers.setListLayout (true);
+        numbers.setBounds (column.removeFromBottom (NumbersRow::listHeight (juce::jmax (7, static_cast<int> (model.numbers.size())))));
+        column.removeFromBottom (spacing);
+        energy.setBounds (column);
+    }
+    else if (analysis)
+    {
+        numbers.setListLayout (false);
+        numbers.setBounds (content.removeFromBottom (numbersRowHeight));
+        content.removeFromBottom (spacing);
+        const auto top = content.removeFromTop ((content.getHeight() - spacing) / 2);
+        content.removeFromTop (spacing);
+        const auto half = (content.getWidth() - spacing) / 2;
+        decay.setBounds (top.withWidth (half));
+        decay.setShowHint (false);
+        energy.setBounds (top.withTrimmedLeft (half + spacing));
+        relief.setBounds (content.withWidth (half));
+        spectrum.setBounds (content.withTrimmedLeft (half + spacing));
+    }
+    else
+    {
+        enginePage.setBounds (content);
+    }
+
+    // The Learn panel: over the right-hand side, from under the header to the bottom.
+    const auto panel = juce::Rectangle<int> (stage.getWidth() - spacing - learnWidth, headerHeight + spacing, learnWidth,
+                                             stage.getHeight() - headerHeight - 2 * spacing);
+    learnFrame.setBounds (panel.expanded (LearnFrame::margin));
 }
 
 void MainView::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
-    paintHeader (g, headerArea.toFloat());
-    paintCard (g, cardArea.toFloat());
-    paintStatus (g, statusArea.toFloat());
 }
 
-void MainView::paintHeader (juce::Graphics& g, juce::Rectangle<float> r)
+void MainView::paintStage (juce::Graphics& g)
 {
-    const auto accent = accentFor (model);
-    g.setColour (colours::ink);
-    g.setFont (font (22.0f, Weight::bold));
-    g.drawText ("AutoRoomMatch", r.removeFromLeft (190.0f), juce::Justification::centredLeft);
-
-    // File and what it was detected as (the user can change the guess).
-    auto file = r.removeFromLeft (360.0f).reduced (0.0f, 8.0f);
-    g.setFont (font (14.0f));
-    g.setColour (colours::ink);
-    g.drawText (model.fileName, file.removeFromLeft (200.0f), juce::Justification::centredLeft, true);
-    drawChip (g, file.removeFromLeft (150.0f),
-              model.source == ViewModel::Source::impulseResponse ? "Impulse response" : "Recording", accent, true);
-
-    // Output and voice on the right; the Monitor switch in the middle.
-    auto right = r.removeFromRight (300.0f).reduced (0.0f, 8.0f);
-    drawChip (g, right.removeFromRight (90.0f), "Out  " + model.outputText, colours::muted, false);
-    right.removeFromRight (8.0f);
-    drawChip (g, right.removeFromRight (150.0f), juce::String::fromUTF8 ("\xe2\x96\xb6  ") + model.voiceName, colours::muted, false);
-
-    auto monitor = r.withSizeKeepingCentre (330.0f, 28.0f);
-    g.setColour (colours::muted);
-    g.setFont (font (13.0f));
-    g.drawText ("Monitor", monitor.removeFromLeft (64.0f), juce::Justification::centredLeft);
-    const juce::StringArray names { "Reference", "Match", "Dry" };
-    const auto active = static_cast<int> (model.monitor);
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (monitor, 6.0f);
-    const auto w = monitor.getWidth() / 3.0f;
-    for (int i = 0; i < 3; ++i)
-    {
-        const auto cell = monitor.withX (monitor.getX() + w * static_cast<float> (i)).withWidth (w);
-        if (i == active)
-        {
-            g.setColour (accent.withAlpha (0.28f));
-            g.fillRoundedRectangle (cell.reduced (2.0f), 5.0f);
-        }
-        g.setColour (i == active ? colours::ink : colours::muted);
-        g.setFont (font (13.5f, i == active ? Weight::semibold : Weight::regular));
-        g.drawText (names[i], cell, juce::Justification::centred);
-    }
-}
-
-void MainView::paintCard (juce::Graphics& g, juce::Rectangle<float> r)
-{
-    const auto accent = accentFor (model);
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (r, 6.0f);
-    auto inner = r.reduced (12.0f);
-
-    g.setColour (colours::ink);
-    g.setFont (font (15.0f, Weight::semibold));
-    g.drawText ("Reference", inner.removeFromTop (22.0f), juce::Justification::centredLeft);
-
-    // Envelope of the loaded file (dB), the 4 s windows the network heard shaded.
-    auto env = inner.removeFromTop (96.0f);
-    g.setColour (colours::background);
-    g.fillRoundedRectangle (env, 4.0f);
-    if (! model.cardEnvelopeDb.empty())
-    {
-        for (size_t i = 0; i < model.cardWindowsSec.size(); ++i)
-        {
-            const auto x0 = env.getX() + env.getWidth() * model.cardWindowsSec[i] / model.cardSeconds;
-            const auto x1 = env.getX() + env.getWidth() * juce::jmin (1.0f, (model.cardWindowsSec[i] + 4.0f) / model.cardSeconds);
-            g.setColour (accent.withAlpha (0.16f));
-            g.fillRect (juce::Rectangle<float> (x0, env.getY(), x1 - x0, env.getHeight()).reduced (1.0f, 0.0f));
-            g.setColour (accent);
-            g.setFont (font (11.0f, Weight::semibold));
-            g.drawText (juce::String (static_cast<int> (i) + 1), juce::Rectangle<float> (x0 + 3.0f, env.getY() + 2.0f, 16.0f, 12.0f),
-                        juce::Justification::centredLeft);
-        }
-        juce::Path p;
-        const auto n = model.cardEnvelopeDb.size();
-        p.startNewSubPath (env.getX(), env.getBottom());
-        for (size_t i = 0; i < n; ++i)
-        {
-            const auto db = juce::jlimit (-70.0f, 0.0f, model.cardEnvelopeDb[i]);
-            p.lineTo (env.getX() + env.getWidth() * static_cast<float> (i) / static_cast<float> (n - 1),
-                      env.getBottom() - env.getHeight() * (db + 70.0f) / 70.0f);
-        }
-        p.lineTo (env.getRight(), env.getBottom());
-        p.closeSubPath();
-        g.setColour (colours::ink.withAlpha (0.55f));
-        g.fillPath (p);
-    }
-    inner.removeFromTop (10.0f);
-
-    matchHit = inner.removeFromTop (34.0f);
-    drawButton (g, matchHit, juce::String::fromUTF8 ("Match a file\xe2\x80\xa6"), accent, true);
-    inner.removeFromTop (8.0f);
-
-    // Fine-tune switch (impulse responses only) with its info icon.
-    auto fine = inner.removeFromTop (26.0f);
-    fineTuneHit = fine.withWidth (118.0f);
-    const auto sw = fine.removeFromLeft (38.0f).withSizeKeepingCentre (34.0f, 18.0f);
-    const bool fineTune = model.source == ViewModel::Source::impulseResponse && model.fineTuneOn;
-    g.setColour (fineTune ? accent : colours::gridStrong);
-    g.fillRoundedRectangle (sw, 9.0f);
-    g.setColour (colours::ink);
-    g.fillEllipse (fineTune ? sw.getRight() - 16.0f : sw.getX() + 2.0f, sw.getY() + 2.0f, 14.0f, 14.0f);
-    g.setFont (font (14.0f));
-    g.setColour (fineTune ? colours::ink : colours::muted);
-    g.drawText ("Fine-tune", fine.removeFromLeft (80.0f), juce::Justification::centredLeft);
-    g.setColour (colours::muted);
-    g.drawEllipse (fine.getX(), fine.getCentreY() - 7.0f, 14.0f, 14.0f, 1.2f);
-    g.setFont (font (11.0f, Weight::bold));
-    g.drawText ("i", juce::Rectangle<float> (fine.getX(), fine.getCentreY() - 7.0f, 14.0f, 14.0f), juce::Justification::centred);
-
-    inner.removeFromTop (4.0f);
-    g.setFont (font (13.0f));
-    g.setColour (colours::muted);
-    g.drawText (model.cardNote, inner.removeFromTop (20.0f), juce::Justification::centredLeft);
-    inner.removeFromTop (8.0f);
-    resetHit = inner.removeFromTop (30.0f);
-    drawButton (g, resetHit, "Reset all to match", accent, false);
-    inner.removeFromTop (6.0f);
-    drawButton (g, inner.removeFromTop (30.0f), "Room details", accent, false);
-
-    // What the colours mean, and what was loaded.
-    inner.removeFromTop (14.0f);
-    auto legend = inner.removeFromTop (20.0f);
-    const auto key = [&] (juce::Colour c, const juce::String& text) {
-        g.setColour (c);
-        g.fillEllipse (legend.getX(), legend.getCentreY() - 4.0f, 8.0f, 8.0f);
-        legend.removeFromLeft (14.0f);
-        g.setColour (colours::ink);
-        g.setFont (font (13.0f));
-        const auto w = juce::GlyphArrangement::getStringWidth (font (13.0f), text) + 16.0f;
-        g.drawText (text, legend.removeFromLeft (w), juce::Justification::centredLeft);
-    };
-    key (colours::ink, "Reference");
-    key (accent, "Matched reverb");
-    g.setColour (colours::muted);
-    g.setFont (font (12.5f));
-    g.drawText (model.cardInfo, inner.removeFromTop (20.0f), juce::Justification::centredLeft);
-
-    // Notices in plain words.
-    inner.removeFromTop (12.0f);
-    for (const auto& n : model.notices)
-    {
-        auto line = inner.removeFromTop (54.0f);
-        g.setColour (colours::background);
-        g.fillRoundedRectangle (line, 4.0f);
-        g.setColour (colours::fromRecording);
-        g.fillRect (line.removeFromLeft (3.0f));
-        g.setColour (colours::ink);
-        g.setFont (font (12.5f));
-        g.drawFittedText (n, line.reduced (8.0f, 4.0f).toNearestInt(), juce::Justification::centredLeft, 3);
-        inner.removeFromTop (6.0f);
-    }
-}
-
-void MainView::mouseDown (const juce::MouseEvent& e)
-{
-    const auto p = e.position;
-    if (fineTuneHit.contains (p) && model.source == ViewModel::Source::impulseResponse && onFineTuneChange != nullptr)
-        onFineTuneChange (! model.fineTuneOn);
-    else if (resetHit.contains (p) && onResetToMatch != nullptr)
-        onResetToMatch();
-    else if (matchHit.contains (p) && onMatchButton != nullptr)
-        onMatchButton();
-}
-
-void MainView::paintStatus (juce::Graphics& g, juce::Rectangle<float> r)
-{
+    g.fillAll (colours::background);
+    const auto status = statusArea.toFloat();
+    if (! g.clipRegionIntersects (statusArea))
+        return;
+    g.setColour (colours::headerBar);
+    g.fillRect (status);
+    g.setColour (colours::grid.brighter (0.1f));
+    g.fillRect (status.withHeight (1.0f));
     g.setFont (font (12.5f));
     g.setColour (colours::muted);
-    g.drawText (model.statusLeft, r.reduced (8.0f, 0.0f), juce::Justification::centredLeft);
-    g.drawText (model.statusRight, r.reduced (8.0f, 0.0f), juce::Justification::centredRight);
+    const auto text = status.reduced (2.0f * spacing, 0.0f);
+    const auto rightW = juce::jmin (text.getWidth() * 0.5f, textWidth (font (12.5f), model.statusRight) + 8.0f);
+    g.drawText (model.statusRight, text.withTrimmedLeft (text.getWidth() - rightW), juce::Justification::centredRight, true);
+    g.drawText (model.statusLeft, text.withTrimmedRight (rightW + 2.0f * spacing), juce::Justification::centredLeft, true);
 }
 } // namespace roommatch::ui

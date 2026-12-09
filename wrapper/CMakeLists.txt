@@ -7,6 +7,14 @@ juce_add_binary_data(roommatch_examples
         ${PROJECT_SOURCE_DIR}/assets/examples/meeting-room.json
         ${PROJECT_SOURCE_DIR}/assets/examples/meeting-room.f32)
 set_target_properties(roommatch_examples PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Dry sources to audition the reverb without an input (Audition: Voice, Drums); credits in assets/audition/CREDITS.md.
+juce_add_binary_data(roommatch_audition
+    HEADER_NAME RoomMatchAudition.h
+    NAMESPACE RoomMatchAudition
+    SOURCES
+        ${PROJECT_SOURCE_DIR}/assets/audition/voice.wav
+        ${PROJECT_SOURCE_DIR}/assets/audition/drums.wav)
+set_target_properties(roommatch_audition PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(roommatch_plugin_code INTERFACE)
 target_sources(roommatch_plugin_code INTERFACE
@@ -28,7 +36,7 @@ target_compile_definitions(roommatch_plugin_code INTERFACE
     RM_ORT_FILENAME="${RM_ORT_FILENAME}"
     RM_ORT_LIBRARY="${RM_ORT_LIBRARY}"
     RM_MODELS_DIR="${PROJECT_SOURCE_DIR}/models")
-target_link_libraries(roommatch_plugin_code INTERFACE roommatch_gui roommatch_examples)
+target_link_libraries(roommatch_plugin_code INTERFACE roommatch_gui roommatch_examples roommatch_audition)
 
 if(NOT RM_BUILD_PLUGIN)
     return()
@@ -52,7 +60,7 @@ juce_add_plugin(RoomMatchPlugin
     VST3_CATEGORIES Fx Reverb
     AU_MAIN_TYPE kAudioUnitType_Effect
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Records a short voice clip to match the room it was recorded in."
+    MICROPHONE_PERMISSION_TEXT "Listen hears your voice to match the room you are in."
     COPY_PLUGIN_AFTER_BUILD FALSE)     # copied after the payload below (juce_enable_copy_plugin_step)
 
 target_compile_definitions(RoomMatchPlugin PUBLIC

@@ -4,6 +4,8 @@
 #include <vector>
 
 #include "ViewModel.hpp"
+#include "engines/fdn_b/Controls.hpp"
+#include "engines/fdn_b/Params.hpp"
 
 namespace roommatch::ui
 {
@@ -19,4 +21,17 @@ std::shared_ptr<const ReferenceAnalysis> analyseReference (const std::vector<dou
     length) and the reference's analysis, if there is one (a voice recording has no reference: its curves are then
     NaN or empty). The reference's relief stops at its noise floor. */
 void fillGraphs (ViewModel&, const ReferenceAnalysis*, const std::vector<double>& match, double isoScale);
+
+/** The Engine page's data: the reverb the engine runs (`effective`, after every control) against the knob set the
+    controls act on (`atMatch`). `extraPredelayMs`: the Pre-delay control, which acts outside the model. */
+void fillEngine (ViewModel&, const fdnb::Params& effective, const fdnb::Params& atMatch, double extraPredelayMs);
+
+/** A control's host value as text in its own units (what the host displays): "x1.25", "+2.0 dB", "120 ms", "Off". */
+juce::String formatControl (const juce::String& id, double hostValue);
+
+/** Every continuous control into `m.params`, with the most useful reading as its text: the per-band decays and the
+    Decay macro in seconds, the delay lines in ms, the mixing angles in degrees and the early reflections' timing in
+    ms, all as the engine runs them (`effective`); the rest as formatControl gives them. The plugin's switches
+    (Direct mode, Monitor, Audition) are added by the caller. */
+void fillParams (ViewModel& m, const fdnb::Controls&, const fdnb::Params& effective);
 } // namespace roommatch::ui

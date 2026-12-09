@@ -22,13 +22,16 @@ constexpr int kControl = 32;              // filter designs while parameters mov
 constexpr double kGlideSeconds = 0.020;   // one-pole time constant of the smoothed parameters
 constexpr double kSettle = 1e-6;          // a gliding value snaps to its target this close (relative, or absolute below 1)
 constexpr double kSizeSlew = 1.0 / 32.0;  // samples per sample on the longest line while Size moves: pitch within ~0.5 semitone
+constexpr double kLineGlide = 1.0 / 2400.0;   // a line far from its goal (a per-line delay change) glides with ~50 ms,
+constexpr double kLineSlew = 0.25;            // at most 0.25 samples per sample (a tape-like bend of up to 4 semitones)
 constexpr int kPredelayFade = 1024;       // 21 ms cross-fade between an old and a new pre-delay
 constexpr int kThiranFade = 64;           // cross-fade between the Lagrange read and a line's allpass
 constexpr int kThiranWarmup = 32;         // the allpass pole is at most 1/3 in magnitude: (1/3)^32 ~ 5e-16
-constexpr int kLineSize = 16384;          // > 4091 * kMaxSize + the Lagrange taps (3 past the read) and the allpass warm-up
+constexpr int kLineSize = 32768;          // > kMaxDelaySamples + the Lagrange taps (3 past the read) and the allpass warm-up
 constexpr int kInputSize = 16384;         // > 480 + kMaxExtraPredelay
 static_assert (kBlock % kControl == 0);
 static_assert (tables::kDelays48k[kLines - 1] * Processor::kMaxSize + 3 + kThiranWarmup + 1 < kLineSize);
+static_assert (kMaxDelaySamples + 3 + kThiranWarmup + 1 < kLineSize);
 static_assert (tables::kPredelayMax + Processor::kMaxExtraPredelay < kInputSize);
 static_assert (std::atomic<void*>::is_always_lock_free);
 
@@ -66,7 +69,8 @@ bool finite (const Params& p, double width)
     const auto all = [&] (const auto& a) { return std::all_of (a.begin(), a.end(), ok); };
     return all (p.inGains) && all (p.outGains) && all (p.rt60) && all (p.toneDb) && all (p.diffusion) && all (p.directEqDb)
            && all (p.eq3Db) && ok (p.direct) && ok (p.size) && ok (p.predelay) && ok (p.directDamping) && ok (p.erOnsetMs)
-           && ok (p.erLevelDb) && ok (p.erDecayMs) && ok (p.roomVolumeM3) && ok (p.erDamping) && ok (p.edgeHz) && ok (width);
+           && ok (p.erLevelDb) && ok (p.erDecayMs) && ok (p.roomVolumeM3) && ok (p.erDamping) && ok (p.edgeHz) && ok (width)
+           && all (p.lineScale);
 }
 
 /** The controls' ranges where the engine's buffers or stability depend on them; elsewhere limits far outside any
@@ -76,6 +80,8 @@ Params clamped (Params p)
     for (auto& t : p.rt60)
         t = std::clamp (t, Processor::kMinRt60, Processor::kMaxRt60);   // longer would approach a lossless loop
     p.size = std::clamp (p.size, Processor::kMinSize, Processor::kMaxSize);
+    for (auto& s : p.lineScale)
+        s = std::clamp (s, 0.05, 20.0);   // delayLengths keeps each line within kMin/kMaxDelaySamples
     p.predelay = std::clamp (p.predelay, 0.0, tables::kPredelayMax);
     const auto db = [] (auto& a) {
         for (auto& v : a)
@@ -423,12 +429,17 @@ void Processor::stepSize() noexcept
     {
         auto& l = lines[i];
         // While Size glides the lines follow it; then each settles on its resting delay (at most half a sample away).
-        const auto goal = now.size == target ? s.rest[i] : tables::kDelays48k[i] * now.size;
+        const auto goal = now.size == target ? s.rest[i]
+                                             : std::clamp (tables::kDelays48k[i] * now.size * s.params.lineScale[i],
+                                                           kMinDelaySamples, kMaxDelaySamples);
         if (l.position == goal)
             continue;
         moving = true;
+        // Within 75 samples of its goal (Size gliding, or settling on the rounded delay) a line moves at kSizeSlew as
+        // before; a per-line delay change of hundreds of samples moves faster, so a dragged line follows the hand.
         const auto step = goal - l.position;
-        l.position = std::abs (step) <= kSizeSlew ? goal : l.position + std::copysign (kSizeSlew, step);
+        const auto limit = std::max (kSizeSlew, std::min (kLineSlew, std::abs (step) * kLineGlide));
+        l.position = std::abs (step) <= limit ? goal : l.position + std::copysign (limit, step);
         l.integral = l.position == std::floor (l.position);
         l.thiranHeld = false;   // an allpass fades out while its line moves
     }

@@ -21,6 +21,18 @@ const Typefaces& typefaces()
     static const Typefaces t;
     return t;
 }
+
+constexpr float tooltipWidth = 300.0f, tooltipPad = 10.0f, tooltipFont = 13.5f;
+
+juce::TextLayout tooltipLayout (const juce::String& text)
+{
+    juce::AttributedString s;
+    s.setJustification (juce::Justification::topLeft);
+    s.append (text, font (tooltipFont), colours::ink);
+    juce::TextLayout layout;
+    layout.createLayoutWithBalancedLineLengths (s, tooltipWidth);
+    return layout;
+}
 } // namespace
 
 juce::Font font (float height, Weight weight)
@@ -28,6 +40,16 @@ juce::Font font (float height, Weight weight)
     const auto& t = typefaces();
     const auto& face = weight == Weight::bold ? t.bold : weight == Weight::semibold ? t.semibold : t.regular;
     return juce::Font (juce::FontOptions (face).withHeight (height));
+}
+
+float textWidth (const juce::Font& f, const juce::String& text)
+{
+    return juce::GlyphArrangement::getStringWidth (f, text);
+}
+
+juce::Colour accentFor (const ViewModel& m)
+{
+    return m.source == ViewModel::Source::impulseResponse ? colours::fromIr : colours::fromRecording;
 }
 
 juce::Colour reliefColour (float t)
@@ -40,14 +62,30 @@ juce::Colour reliefColour (float t)
     return stops[i].interpolatedWith (stops[i + 1], x - static_cast<float> (i));
 }
 
+juce::Colour differenceColour (float t)
+{
+    static const juce::Colour stops[] { juce::Colour (0xff7fb2f0), colours::shorter, juce::Colour (0xff1c2a42),
+                                        colours::longer, juce::Colour (0xfff29b8f) };
+    constexpr int n = static_cast<int> (std::size (stops)) - 1;
+    const auto x = (juce::jlimit (-1.0f, 1.0f, t) + 1.0f) * 0.5f * static_cast<float> (n);
+    const auto i = juce::jmin (static_cast<int> (x), n - 1);
+    return stops[i].interpolatedWith (stops[i + 1], x - static_cast<float> (i));
+}
+
 LookAndFeel::LookAndFeel()
 {
     setColour (juce::ResizableWindow::backgroundColourId, colours::background);
     setColour (juce::Label::textColourId, colours::ink);
     setColour (juce::Slider::textBoxTextColourId, colours::ink);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    setColour (juce::TooltipWindow::backgroundColourId, colours::panel);
+    setColour (juce::TooltipWindow::backgroundColourId, colours::raised);
     setColour (juce::TooltipWindow::textColourId, colours::ink);
+    setColour (juce::TooltipWindow::outlineColourId, colours::gridStrong);
+    setColour (juce::PopupMenu::backgroundColourId, colours::raised);
+    setColour (juce::PopupMenu::textColourId, colours::ink);
+    setColour (juce::PopupMenu::headerTextColourId, colours::muted);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, colours::hover);
+    setColour (juce::PopupMenu::highlightedTextColourId, colours::ink);
 }
 
 juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
@@ -61,17 +99,18 @@ juce::Typeface::Ptr LookAndFeel::getTypefaceForFont (const juce::Font& f)
 void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
                                     float startAngle, float endAngle, juce::Slider& slider)
 {
-    const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (4.0f);
+    const auto bounds = juce::Rectangle<int> (x, y, width, height).toFloat().reduced (3.0f);
     const auto radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
     const auto centre = bounds.getCentre();
-    const auto arcRadius = radius - 3.0f;
+    const auto arcRadius = radius - 2.0f;
     const auto accent = juce::Colour::fromString (slider.getProperties().getWithDefault ("accent", colours::fromIr.toString()).toString());
     const auto angleAt = [&] (float pos) { return startAngle + pos * (endAngle - startAngle); };
+    const auto stroke = juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
     juce::Path track;
     track.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, startAngle, endAngle, true);
     g.setColour (colours::gridStrong);
-    g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (track, stroke);
 
     // The arc runs from the match position to the value, so an edited control stands out.
     const auto& props = slider.getProperties();
@@ -84,24 +123,62 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, 
         juce::Path arc;
         arc.addCentredArc (centre.x, centre.y, arcRadius, arcRadius, 0.0f, juce::jmin (from, to), juce::jmax (from, to), true);
         g.setColour (accent);
-        g.strokePath (arc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.strokePath (arc, stroke);
     }
 
-    if (hasMatch)   // the match tick
+    if (hasMatch)   // the match tick, outside the track
     {
         const auto a = angleAt (matchPos) - juce::MathConstants<float>::halfPi;
-        const juce::Point<float> p1 (centre.x + (arcRadius - 5.0f) * std::cos (a), centre.y + (arcRadius - 5.0f) * std::sin (a));
-        const juce::Point<float> p2 (centre.x + (arcRadius + 4.0f) * std::cos (a), centre.y + (arcRadius + 4.0f) * std::sin (a));
-        g.setColour (accent);
-        g.drawLine ({ p1, p2 }, 2.0f);
+        const juce::Point<float> p1 (centre.x + (arcRadius + 1.5f) * std::cos (a), centre.y + (arcRadius + 1.5f) * std::sin (a));
+        const juce::Point<float> p2 (centre.x + (arcRadius + 4.5f) * std::cos (a), centre.y + (arcRadius + 4.5f) * std::sin (a));
+        g.setColour (colours::ink.withAlpha (0.8f));
+        g.drawLine ({ p1, p2 }, 1.6f);
     }
 
-    const auto knobRadius = arcRadius - 7.0f;
-    g.setColour (colours::panel.brighter (0.15f));
-    g.fillEllipse (centre.x - knobRadius, centre.y - knobRadius, 2.0f * knobRadius, 2.0f * knobRadius);
+    const auto knobRadius = arcRadius - 6.0f;
+    const auto hovered = slider.isMouseOverOrDragging();
+    const auto body = juce::Rectangle<float> (2.0f * knobRadius, 2.0f * knobRadius).withCentre (centre);
+    g.setGradientFill (juce::ColourGradient (colours::hover.brighter (hovered ? 0.25f : 0.12f), body.getTopLeft(),
+                                             colours::raised, body.getBottomRight(), false));
+    g.fillEllipse (body);
+    g.setColour (colours::gridStrong.brighter (0.1f));
+    g.drawEllipse (body.reduced (0.5f), 1.0f);
     const auto a = angleAt (sliderPos) - juce::MathConstants<float>::halfPi;
     g.setColour (colours::ink);
-    g.drawLine (centre.x + 0.35f * knobRadius * std::cos (a), centre.y + 0.35f * knobRadius * std::sin (a),
-                centre.x + 0.9f * knobRadius * std::cos (a), centre.y + 0.9f * knobRadius * std::sin (a), 2.0f);
+    g.drawLine (centre.x + 0.3f * knobRadius * std::cos (a), centre.y + 0.3f * knobRadius * std::sin (a),
+                centre.x + 0.85f * knobRadius * std::cos (a), centre.y + 0.85f * knobRadius * std::sin (a), 2.2f);
+}
+
+juce::Rectangle<int> LookAndFeel::getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos,
+                                                    juce::Rectangle<int> parentArea)
+{
+    const auto layout = tooltipLayout (tipText);
+    const auto w = juce::roundToInt (layout.getWidth() + 2.0f * tooltipPad);
+    const auto h = juce::roundToInt (layout.getHeight() + 2.0f * tooltipPad);
+    return juce::Rectangle<int> (screenPos.x > parentArea.getCentreX() ? screenPos.x - (w + 12) : screenPos.x + 16,
+                                 screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 8) : screenPos.y + 18, w, h)
+        .constrainedWithin (parentArea);
+}
+
+void LookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height)
+{
+    const auto r = juce::Rectangle<int> (width, height).toFloat();
+    g.setColour (colours::raised);
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (colours::gridStrong);
+    g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+    tooltipLayout (text).draw (g, r.reduced (tooltipPad));
+}
+
+juce::Font LookAndFeel::getPopupMenuFont()
+{
+    return font (14.0f);
+}
+
+void LookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, int height)
+{
+    g.fillAll (colours::raised);
+    g.setColour (colours::gridStrong);
+    g.drawRect (0, 0, width, height, 1);
 }
 } // namespace roommatch::ui

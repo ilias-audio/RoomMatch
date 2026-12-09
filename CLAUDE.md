@@ -3,7 +3,11 @@
 A reverb plugin (VST3, AU, Standalone) that sets its own controls from a room recording. Drop an impulse response
 or a voice recording on the window: a small network (ONNX) predicts every knob of a real-time feedback delay
 network (FDN), and for impulse responses a C++ "Fine-tune" corrects decay and colour against the file. The
-engineer then adjusts 16 relative controls. First public demo: DMRN+21, Fri 11 Dec 2026, on an Apple-silicon Mac.
+engineer then explores and edits it: 16 macro controls plus 50 engine parameters (decay and tone per octave, length
+and gains of each delay line, the three mixing angles, the early reflections), all relative to the match and
+automatable; Monitor switches between the measured room, the match and the dry input; Audition feeds it a built-in
+voice, drum loop or clicks; Listen matches the room of the live input as it plays. First public demo: DMRN+21,
+Fri 11 Dec 2026, on an Apple-silicon Mac, in REAPER.
 
 `README.md` covers building and the folder layout; read it too. This file covers what the README does not: how the
 code fits together, what must not break, and what is known to be missing or suspect.
@@ -51,18 +55,45 @@ cmake --preset mac-xcode                                                    # Xc
 - The engine is defined at 48 kHz and is **not resampled yet**: set the device or host to 48 kHz when testing.
 - Hosts: REAPER for VST3/AU; GarageBand or Logic for the AU (only Apple's hosts check it properly).
 
+## The demo (DMRN+21, Fri 11 Dec 2026): setting up REAPER
+
+1. `tools/mac_check.sh` must pass (it builds Release, signs, runs auval, pluginval and the tests). Then in REAPER:
+   Preferences > Plug-ins > VST: "Clear cache/re-scan" so the 0.2.0 VST3 (70 parameters) is picked up.
+2. Preferences > Audio > Device: request 48000 Hz, block size 256 or 512. The engine is defined at 48 kHz.
+3. Track 1: insert the plugin (VST3). It opens on the built-in meeting room, Monitor on Match.
+   - No source needed: Audition Voice, Drums or Clicks plays a built-in dry source through the reverb.
+   - Live microphone (Listen): set the track's input to the microphone, arm it, record monitoring on,
+     **headphones on** (speakers feed the microphone otherwise). Audition back to Input.
+4. A folder of impulse responses in Finder to drag onto the window (any rate, mono or stereo, up to 60 s; only
+   the first 4 s are matched).
+
+What to show: Monitor Reference against Match (the measured room against the reverb, instantly, with any
+source); drag a decay point on the Room page; on the Engine page, drag a delay line, the mixing angles (0 deg rings
+like a metal tube, 45 deg is smooth) and the tone points with Clicks playing; the Learn panel tells the story in
+seven steps; Listen matches the room you are in from your voice, refining every 4 s, and Monitor Reference then
+plays back what it heard.
+
+If something misbehaves on the day: the Standalone app mutes its input by default (Options > Audio/MIDI
+Settings > untick "Mute audio input" for Listen); an IR longer than 4 s decays sooner in the match (Fine-tune's
+bounds); a host at 44.1 kHz plays everything 9 % lower and longer (a notice says so).
+
 ## How the code fits together
 
 ```
 core/          plain C++20, no JUCE; static lib roommatch_core; every line tested on Linux against Python
   dsp/           FFTs (pocketfft offline, pffft real time), partitioned Convolver, biquads
-  engines/fdn_b/ the reverb: Params (the model's knobs), Controls + applyControls (the 16 relative controls),
-                 Design (FIRs, filters), Render (offline IR), Processor (real time), FineTune, tables/ (frozen)
+  engines/fdn_b/ the reverb: Params (the model's knobs), Controls + applyControls + controlSpecs() (the 66
+                 relative controls and their table: ids, ranges, scales, versions), Design (FIRs, filters),
+                 Render (offline IR), Processor (real time), FineTune, tables/ (frozen)
+  dsp/StreamingFir a mono FIR whose taps swap lock-free (Monitor Reference: the input convolved with the IR)
   analysis/      port of the research ISO analysis (T30 per octave, Lundeby, decay curves, graphs data)
   conditioning/  decode-side rules: resample_poly port, IR onset + 4 s window, band edge, speech windows, detect_v2
   estimator/     OrtRuntime (dlopen ONNX Runtime by absolute path), Bundle (manifest checks), Estimator (session)
-gui/           JUCE components only: MainView draws a ViewModel (plain data); it never computes acoustics
-wrapper/       the plugin: Parameters, PluginProcessor, PluginEditor, Matcher, GraphWorker, Match (+ examples)
+gui/           JUCE components only: MainView draws a ViewModel (plain data); it never computes acoustics.
+                 GraphData fills the ViewModel from core results (fillGraphs, fillEngine, fillParams)
+wrapper/       the plugin: Parameters, PluginProcessor, PluginEditor, Matcher, GraphWorker, Match (+ examples),
+                 Handover (lock-free hand-over of an object to the audio thread)
+assets/        fonts, examples/ (pre-matched rooms), audition/ (dry voice and drums for Audition)
 tools/         mac_check.sh, check_public.sh, ui_snapshot, plugin_snapshot
 models/roomnet-2026-10/   estimator.onnx, manifest.json (calibration, bounds, rules), golden cases
 ```
@@ -74,23 +105,62 @@ models/roomnet-2026-10/   estimator.onnx, manifest.json (calibration, bounds, ru
 optional fine-tuned knobs, the reference IR, card data, notices) -> back on the message thread `setMatch` ->
 `updateEngine(true)`.
 
+**Listen.** `setListening(true)`: `processBlock` copies the host's mono input into a lock-free FIFO; the
+processor's 20 Hz timer drains it and, every 4 s of new audio while the matcher is idle, sends everything heard so
+far (up to 60 s) to `Matcher::matchAudio` as a recording (`Match::live`). Each live match replaces the last, so the
+reverb converges as more speech is heard; the network uses up to eight 4 s speech windows. A file or an example
+stops Listen; a stale live result is dropped. The heard audio becomes the match's `recording`, which Monitor
+Reference plays (looped) when there is no IR.
+
 **Knob sets.** `activeBase()` is the fine-tuned set when Fine-tune is on and exists, else the network's.
 `applyControls(activeBase(), controls)` gives the effective `Params`; every control at its neutral value leaves the
 base **bit for bit** unchanged. Width, pre-delay of the reverb, the cuts, Mix, Output and Direct mode act outside
-the model (in `Processor` or `processBlock`).
+the model (in `Processor` or `processBlock`). The engine controls of version 2 act inside it: `bandDecay[k]` and
+`bandToneDb[k]` per octave (62.5 Hz .. 16 kHz), `lineDelay[i]` (scales `Params::lineScale`, delays clamped to
+32 .. 24000 samples), `lineInDb`/`lineOutDb`, `angleDeg` (added to the matched rotation angles), and the early
+reflections' onset, length and density (room volume). The host parameters are generated from `controlSpecs()`;
+their ids and versions live there.
+
+**Monitor and Audition** (`processBlock`). Audition picks the source (host input, or a looped built-in voice, drum
+loop or a 0.7 click every 2 s); the reverb, the reference convolver and Dry all hear that source. Monitor
+cross-fades (20 ms) between Match (the reverb as set), Reference (the source convolved with the measured IR by
+`StreamingFir`, which runs all the time so the switch is instant; or the heard recording for a voice match) and Dry.
+Reference with nothing to play falls back to Match.
 
 **Threads.**
-- Audio thread: `processBlock` sums to mono, `engine.process`, Butterworth cuts on the wet signal, smoothed
-  output/wet/dry gains. Reads controls through `ControlReader` (cached parameter atomics). No locks, no allocation
-  (tests R4 check the engine for this).
-- Message thread: a 30 Hz processor timer calls `updateEngine`, so automation reaches the engine with the editor
-  closed. `Processor::setParams` designs the FIRs **synchronously on the caller's thread** and hands the set over
-  through atomics; `engineLock` serialises `updateEngine`, `prepareToPlay` and `setMatch`.
+- Audio thread: `processBlock` sums to mono, picks the Audition source, writes the Listen FIFO, `engine.process`,
+  Butterworth cuts on the wet signal, the reference convolver, the Monitor cross-fade, smoothed output/wet/dry
+  gains, peak meters (atomics). Reads controls through `ControlReader::readAll` (cached parameter atomics). No
+  locks, no allocation (tests R4 check the engine for this; `StreamingFir` and `Handover` park old objects for a
+  non-audio thread to free).
+- Engine thread (`EngineThread`, 60 Hz): calls `updateEngine`, so automation reaches the engine with the editor
+  closed and the message thread never waits for a filter design. `Processor::setParams` designs the FIRs
+  synchronously on that thread and hands the set over through atomics; `engineLock` serialises `updateEngine`,
+  `prepareToPlay` and `setMatch`. Per-line delay changes glide (at most 0.25 samples per sample, Lagrange reads
+  while moving), as Size does.
+- Message thread: the processor's 20 Hz timer drains the Listen FIFO, launches live matches and collects the
+  recording hand-over; the editor's 30 Hz timer refreshes the view model (meters every tick; controls, engine and
+  graphs only when something changed). An edit from a custom control (graph handle, delay bar) updates the view at
+  once.
 - `Matcher` thread (newest pending file wins; result via `AsyncUpdater`). The estimator is created lazily on the
   first match, so the first drop is slower.
 - `GraphWorker` thread (low priority, newest request wins): renders the effective set offline and analyses it
   against the reference (analysed once per match). The editor's own 30 Hz timer requests graphs when controls,
   Fine-tune, host rate or match version change.
+
+**Interface** (`gui/`). `MainView` takes the whole editor window and scales one inner component by
+clamp(min(w/1280, h/800), 0.75, 2), then lays out the logical area (at least 1280 x 800) for its shape. Header
+(`HeaderBar`): pages Room | Engine | Analysis, Hear (Monitor), Play (Audition), Listen, output meter, Learn. Room
+page: `RoomCard` (file, Match a file..., Examples, Fine-tune, notices), the draggable `DecayChart`, the energy decay
+and the room numbers, the `KnobStrip` of 16 macro controls. Engine page: `EnginePage` + `EngineBlocks` (direct,
+early reflections, delay-line bars, loss per trip, mixing matrix, tone curve, live impulse response). Analysis page:
+the four charts and the numbers row. `LearnPanel` (+ `LearnSketches`) is an overlay on the right. Two ways an edit
+reaches a parameter: a `juce::Slider` whose component ID is a parameter id is attached by the editor
+(`parameterSliders()`, slider property "attached" = true; the view never sets an attached slider's range or value);
+custom controls (decay points, delay bars, tone points, switches) call `onEdit (id, value in the parameter's units,
+Gesture)`, which the editor turns into begin/set/end gestures on the host parameter. `ViewModel::params` carries
+every parameter's value, range, neutral and display text, so the view never formats or converts units itself.
+`tools/ui_snapshot` renders every page from golden data with no processor (fast GUI iteration).
 
 **Where the network finds its files** (`Matcher.cpp`): first inside the bundle (`Contents/Frameworks/` for
 `libonnxruntime.1.31.0.dylib`, `Contents/Resources/models/roomnet-2026-10/`), then the build machine's paths
@@ -123,15 +193,19 @@ not stored, so the graphs compare with it only after the file is dropped again (
 
 ## Known gaps (planned, not built)
 
-- No resampling: at 44.1 kHz the reverb plays about 9 % longer and lower (the editor shows a notice).
-- Not yet built: Monitor Reference | Match | Dry (drawn in the header, not functional), the dry-file player, an
-  Examples menu (only the first built-in example loads at start), overriding the IR/recording guess, double-click
-  to return a knob to its match, record-to-match (Standalone), WAV/preset export and preset import, the first-run
-  Fine-tune overlay, global settings (Core ML switch, Round delays switch, last folder), match/before ghosts on the
-  graphs.
+- No resampling: at 44.1 kHz the reverb (and Monitor Reference) plays about 9 % longer and lower (the editor shows
+  a notice). Set REAPER's device to 48 kHz.
+- Not yet built: the dry-file player (Audition has a built-in voice, drums and clicks instead), overriding the
+  IR/recording guess, WAV/preset export and preset import, the first-run Fine-tune overlay, global settings (Core ML
+  switch, Round delays switch, last folder), position interpolation in the interface.
+- The built-in examples are one room (the meeting room); other rooms are dropped as files.
 - Core ML exists in `Estimator::Options` but nothing turns it on; the plugin runs the network on the CPU.
-- Speech only: the network was trained on speech; music matches poorly (a notice says so).
-- Fine-tune bounds cap decay at about 4 s: longer rooms decay sooner (a notice says so).
+- Speech only: the network was trained on speech; music matches poorly (a notice says so). Listen needs speech.
+- Fine-tune bounds cap decay at about 4 s: longer rooms decay sooner (a notice says so). Monitor Reference plays
+  the first 4 s of an IR.
+- The plugin's name in hosts is still `AutoRoomMatch` (`PRODUCT_NAME` in `CMakeLists.txt`); the interface says
+  RoomMatch. Renaming the product renames the bundles: delete the old ones from `~/Library/Audio/Plug-Ins/` after,
+  or hosts see two plugins with the same codes.
 
 ## Suspects (noticed while reading the code; none verified)
 
@@ -140,14 +214,18 @@ Check each before acting on it; a confident review has been wrong in both direct
 1. `setStateInformation` may run on a host thread. It replaces `current` (and `fineTune`) under `engineLock`, but
    the editor reads `owner.match()` and `fineTuneActive()` on the message thread without that lock: a possible
    race when a host restores a session or preset with the editor open.
-2. `updateEngine` designs FIRs (up to 139264 taps) synchronously on the message thread from the 30 Hz timer: a
-   likely cause if the interface stutters while a knob is dragged.
+2. (Addressed in 0.2.0: `updateEngine` now runs on its own engine thread, not the message thread.) If the interface
+   still stutters while a control is dragged, time `Processor::setParams` on the Mac.
 3. `Matcher::busy()` can read false for a moment while a newer file is still pending (`run()` clears `working`
    after `matchFile` set it): the card may briefly show the previous status.
 4. Hosts with library validation (Logic, GarageBand) may refuse to `dlopen` the ad-hoc signed ONNX Runtime inside
    the bundle. The symptom would be the card saying "The network is unavailable: ..." while REAPER works.
 5. `GraphWorker::kIsoScale` is a constant copied from the manifest (its comment predates the estimator being wired
    in); it is right for `roomnet-2026-10` only.
+6. New in 0.2.0, untested on the Mac: CPU of the reference convolver (a 4 s IR streamed in blocks of 128, running
+   all the time beside the engine); the Standalone's microphone permission prompt; REAPER calling `processBlock`
+   while the transport is stopped (Audition sources and Listen need it: if silent, arm the track with monitoring
+   on, or press play).
 
 ## Bug-fixing workflow
 

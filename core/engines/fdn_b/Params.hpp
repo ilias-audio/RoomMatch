@@ -17,6 +17,9 @@ inline constexpr int kIrLength = 192000;
 // near-lossless 20 s.
 inline constexpr double kMinSize = 0.33, kMaxSize = 3.0;
 inline constexpr double kMinRt60 = 0.05, kMaxRt60 = 20.0;
+// Each delay line's length in samples at 48 kHz, whatever Size and the per-line delay controls ask: at most 0.5 s
+// (the real-time lines hold 32768 samples), at least 32 samples.
+inline constexpr double kMinDelaySamples = 32.0, kMaxDelaySamples = 24000.0;
 
 /** Every knob of the reverb, in the units of the model bundle's outputs (gains calibrated so a matched
     IR has about unit energy). Defaults are the network's neutral settings. */
@@ -28,6 +31,8 @@ struct Params
     std::array<double, kSections> toneDb {};         // tone EQ commands (early + late)
     double direct = 0.0;                             // direct gain
     double size = 1.0;                               // x the delay lengths
+    std::array<double, kLines> lineScale { 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0 };   // x each line's length, on top
+                                                     // of Size (not a model output: the engineer's per-line control)
     std::array<double, 3> diffusion { std::numbers::pi / 4, std::numbers::pi / 4, std::numbers::pi / 4 };
     double predelay = 0.0;                           // samples at 48 kHz; moves the whole response
     double directDamping = 0.0;                      // one-pole coefficient

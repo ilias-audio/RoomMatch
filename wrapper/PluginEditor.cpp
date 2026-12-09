@@ -4,40 +4,71 @@
 #include <algorithm>
 #include <cmath>
 
+#include "GraphData.hpp"
 #include "Parameters.h"
 #include "roommatch/version.hpp"
 
+using roommatch::ui::Gesture;
 using roommatch::ui::MainView;
 using roommatch::ui::ViewModel;
 namespace plugin = roommatch::plugin;
 namespace param = roommatch::plugin::param;
 
+namespace
+{
+constexpr int kMinWidth = 960, kMinHeight = 620, kMaxWidth = 2560, kMaxHeight = 1600;
+
+/** A switch as the view reads it: its index as the value, its choice as the text. */
+void addChoice (ViewModel& m, juce::AudioProcessorValueTreeState& state, const char* id)
+{
+    auto* choice = dynamic_cast<juce::AudioParameterChoice*> (state.getParameter (id));
+    if (choice == nullptr)
+        return;
+    auto& p = m.params[id];
+    p.name = choice->getName (64);
+    p.value = static_cast<float> (choice->getIndex());
+    p.lo = 0.0f;
+    p.hi = static_cast<float> (choice->choices.size() - 1);
+    p.neutral = choice->convertFrom0to1 (static_cast<const juce::AudioProcessorParameter&> (*choice).getDefaultValue());
+    p.logScale = false;
+    p.fromMatch = false;
+    p.text = choice->getCurrentChoiceName();
+}
+
+juce::String clock (double seconds)
+{
+    const auto s = juce::roundToInt (seconds);
+    return juce::String (s / 60) + ":" + juce::String (s % 60).paddedLeft ('0', 2);
+}
+} // namespace
+
 RoomMatchEditor::RoomMatchEditor (RoomMatchProcessor& p)
-    : AudioProcessorEditor (p), owner (p),
+    : AudioProcessorEditor (p), owner (p), reader (p.parameters()),
       worker ([this] (const plugin::GraphWorker::Result& r) { showGraphs (r); })
 {
     addAndMakeVisible (view);
 
+    // Every slider named after a host parameter is bound to it; the view leaves the range and value of an attached
+    // slider alone. The attachment also makes a double-click return the slider to its default, the match.
     auto& state = owner.parameters();
-    auto& knobs = view.knobs();
-    for (const auto& id : knobs.knobIds())
-        if (auto* parameter = state.getParameter (id))
-            knobAttachments.push_back (std::make_unique<juce::SliderParameterAttachment> (*parameter, *knobs.slider (id)));
+    for (auto* slider : view.parameterSliders())
+        if (auto* parameter = state.getParameter (slider->getComponentID()))
+        {
+            slider->getProperties().set ("attached", true);
+            attachments.push_back (std::make_unique<juce::SliderParameterAttachment> (*parameter, *slider));
+        }
 
-    directModeAttachment = std::make_unique<juce::ParameterAttachment> (
-        *state.getParameter (param::directMode), [this] (float index) { view.knobs().setDirectMatched (index < 0.5f); });
-    directModeAttachment->sendInitialUpdate();
-    knobs.onDirectModeChange = [this] (bool matched) { directModeAttachment->setValueAsCompleteGesture (matched ? 0.0f : 1.0f); };
+    view.onEdit = [this] (const juce::String& id, float value, Gesture gesture) { edit (id, value, gesture); };
+    view.onResetParameter = [this] (const juce::String& id) { resetParameter (id); };
     view.onFineTuneChange = [this] (bool on) { owner.setFineTune (on); refresh (true); };
     view.onResetToMatch = [this] { resetToMatch(); };
     view.onMatchButton = [this] { chooseFile(); };
+    view.onExample = [this] (int index) { owner.loadExample (index); refresh (true); };
+    view.onListen = [this] { owner.setListening (! owner.isListening()); refresh (false, false); };
 
-    // Laid out at 1280 x 800 and scaled as a whole.
+    // Any size and shape: the view reflows its pages for the window it is given.
     setResizable (true, true);
-    setResizeLimits (MainView::defaultWidth * 3 / 4, MainView::defaultHeight * 3 / 4,
-                     MainView::defaultWidth * 2, MainView::defaultHeight * 2);
-    if (auto* limits = getConstrainer())
-        limits->setFixedAspectRatio (static_cast<double> (MainView::defaultWidth) / MainView::defaultHeight);
+    setResizeLimits (kMinWidth, kMinHeight, kMaxWidth, kMaxHeight);
     setSize (MainView::defaultWidth, MainView::defaultHeight);
 
     refresh (true);
@@ -51,8 +82,7 @@ RoomMatchEditor::~RoomMatchEditor()
 
 void RoomMatchEditor::resized()
 {
-    view.setTransform (juce::AffineTransform::scale (static_cast<float> (getWidth()) / MainView::defaultWidth));
-    view.setBounds (0, 0, MainView::defaultWidth, MainView::defaultHeight);
+    view.setBounds (getLocalBounds());
 }
 
 void RoomMatchEditor::timerCallback()
@@ -66,41 +96,87 @@ void RoomMatchEditor::updateNow()
     showGraphs (plugin::GraphWorker::compute (effective, owner.match().reference, ++requested));
 }
 
-bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
+void RoomMatchEditor::edit (const juce::String& id, float value, Gesture gesture)
 {
-    const auto controls = plugin::readControls (owner.parameters());
+    auto* parameter = owner.parameters().getParameter (id);
+    if (parameter == nullptr)
+        return;
+    // Values arrive in the parameter's own units (a choice's index for a switch).
+    const auto normalised = parameter->convertTo0to1 (value);
+    if (gesture == Gesture::begin || gesture == Gesture::single)
+        parameter->beginChangeGesture();
+    parameter->setValueNotifyingHost (normalised);
+    if (gesture == Gesture::end || gesture == Gesture::single)
+        parameter->endChangeGesture();
+    // The view follows the mouse now rather than at the next timer tick.
+    refresh (false);
+}
+
+void RoomMatchEditor::resetParameter (const juce::String& id)
+{
+    if (auto* parameter = owner.parameters().getParameter (id))
+    {
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost (parameter->getDefaultValue());
+        parameter->endChangeGesture();
+        refresh (false);
+    }
+}
+
+void RoomMatchEditor::refresh (bool force, bool requestGraphs)
+{
+    const auto settings = reader.readAll();
     const auto fineTune = owner.fineTuneActive();
     const auto rate = owner.hostSampleRate();
     const auto version = owner.matchVersion();
-    if (! force && shownControls == controls && shownFineTune == fineTune && juce::exactlyEqual (shownRate, rate)
-        && shownVersion == version)
-        return false;
-    shownControls = controls;
+    const auto listening = owner.isListening();
+    const auto& match = owner.match();
+
+    // The header changes all the time (meters, Listen's clock); the rest only when the sound or the match does.
+    model.inputPeakDb = owner.inputPeakDb();
+    model.outputPeakDb = owner.outputPeakDb();
+    model.listening = listening;
+    model.listenSeconds = static_cast<float> (owner.listenSeconds());
+    model.listenWindows = match.live ? static_cast<int> (match.cardWindowsSec.size()) : 0;
+    model.listenText = ! listening ? juce::String()
+                                   : "Listening " + clock (owner.listenSeconds())
+                                         + (model.listenWindows > 0 ? ", " + juce::String (model.listenWindows)
+                                                                          + (model.listenWindows == 1 ? " window" : " windows")
+                                                                          + " of speech"
+                                                                    : juce::String());
+
+    const auto changed = force || ! shownSettings.has_value() || ! (*shownSettings == settings) || shownFineTune != fineTune
+                         || ! juce::exactlyEqual (shownRate, rate) || shownVersion != version || shownListening != listening;
+    if (! changed)
+    {
+        view.setModel (model);
+        return;
+    }
+    const auto soundChanged = force || ! shownSettings.has_value() || ! (shownSettings->controls == settings.controls)
+                              || shownFineTune != fineTune || ! juce::exactlyEqual (shownRate, rate) || shownVersion != version;
+    shownSettings = settings;
     shownFineTune = fineTune;
     shownRate = rate;
     shownVersion = version;
+    shownListening = listening;
 
-    const auto& match = owner.match();
+    const auto& controls = settings.controls;
     const auto& base = owner.activeBase();
     effective = roommatch::fdnb::applyControls (base, controls);
 
-    // Knob texts, and a mark at the matched position of each control that comes from the match.
+    // Every control's value and text, the switches, and the engine as it runs.
+    roommatch::ui::fillParams (model, controls, effective);
     auto& state = owner.parameters();
-    auto& knobs = view.knobs();
-    for (const auto& id : knobs.knobIds())
-    {
-        auto* parameter = state.getParameter (id);
-        if (parameter == nullptr)
-            continue;
-        auto text = plugin::formatValue (id, parameter->convertFrom0to1 (parameter->getValue()));
-        if (id == param::decay)     // the mid-frequency decay it gives, rather than the factor
-            text = juce::String (0.5 * (effective.rt60[3] + effective.rt60[4]), 2) + " s";
-        const auto matched = plugin::comesFromMatch (id) ? parameter->convertTo0to1 (plugin::neutralValue (id)) : -1.0f;
-        const auto origin = id == param::highCut ? 1.0f : id == param::output ? parameter->convertTo0to1 (0.0f) : 0.0f;
-        knobs.setKnobDisplay (id, text, matched, origin);
-    }
+    addChoice (model, state, param::directMode);
+    addChoice (model, state, param::monitor);
+    addChoice (model, state, param::audition);
+    roommatch::ui::fillEngine (model, effective, base, controls.predelayMs);
+    model.monitor = static_cast<ViewModel::Monitor> (settings.monitor);
+    model.audition = static_cast<ViewModel::Audition> (settings.audition);
+    model.referencePlayable = owner.referencePlayable();
+    model.voiceName = "Voice";
 
-    // The instant layer: decay knobs now, against the match they started from.
+    // The decay handles now, against the match they started from.
     double longest = 0.0;
     for (std::size_t k = 0; k < model.decayKnob.size(); ++k)
     {
@@ -115,6 +191,10 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
     model.fileName = match.fileName.isNotEmpty() ? match.fileName : juce::String ("No file loaded");
     model.source = match.impulseResponse ? ViewModel::Source::impulseResponse : ViewModel::Source::recording;
     model.fineTuneOn = fineTune;
+    model.fineTuneAvailable = match.fineTuned.has_value();
+    model.examples = plugin::exampleNames();
+    model.exampleIndex = match.path.isEmpty() && ! match.live ? model.examples.indexOf (match.name) : -1;
+
     // The card: the loaded file, what the network made of it, and how long that took.
     model.cardEnvelopeDb = match.cardEnvelopeDb;
     model.cardSeconds = match.cardSeconds > 0.0f ? match.cardSeconds : 4.0f;
@@ -126,9 +206,10 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
     if (owner.matching() || owner.matchStatus().isNotEmpty())
         model.cardNote = owner.matchStatus();
     else
-        model.cardNote = (! match.fineTuned.has_value() ? juce::String ("Network only")
-                          : fineTune                    ? juce::String ("Fine-tuned")
-                                                        : juce::String ("Network only (Fine-tune off)"))
+        model.cardNote = (match.live                     ? juce::String ("Matched from the live input")
+                          : ! match.fineTuned.has_value() ? juce::String ("Network only")
+                          : fineTune                     ? juce::String ("Fine-tuned")
+                                                         : juce::String ("Network only (Fine-tune off)"))
                          + (timing.isNotEmpty() ? ": " + timing : juce::String());
     model.cardInfo = match.impulseResponse
                          ? juce::String (model.cardSeconds, 1) + " s   "
@@ -136,6 +217,7 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
                                                          : "band-limited at " + juce::String (base.edgeHz / 1000.0, 1) + " kHz")
                          : juce::String (model.cardSeconds, 1) + " s   " + juce::String (static_cast<int> (match.cardWindowsSec.size()))
                                + " windows of 4 s heard";
+
     model.notices = match.notices;
     if (rate > 0.0 && std::abs (rate - roommatch::fdnb::kFs) > 1.0)
     {
@@ -146,15 +228,22 @@ bool RoomMatchEditor::refresh (bool force, bool requestGraphs)
                                                           : " plays " + juce::String (change) + " % shorter and higher")
                            + " until resampling is added: set the host to 48 kHz.");
     }
-    if (match.path.isEmpty() && ! owner.matching())
+    if (listening)
+    {
+        model.notices.add ("Listening to the input: talk in the room. Use headphones so the speakers do not feed the microphone.");
+        if (settings.audition != plugin::Audition::host)
+            model.notices.add ("Listen hears the host's input, not the built-in " + model.params[param::audition].text.toLowerCase() + ".");
+    }
+    if (settings.monitor == plugin::Monitor::reference && ! model.referencePlayable)
+        model.notices.add ("Nothing measured to compare with: Reference plays the match.");
+    if (match.path.isEmpty() && match.name.isEmpty() && ! owner.matching())
         model.notices.add ("Drop an impulse response or a voice recording anywhere on this window to match its room.");
     model.statusLeft = statusLeft();
     model.statusRight = statusRight();
     view.setModel (model);
 
-    if (requestGraphs)
+    if (requestGraphs && soundChanged)
         worker.request (effective, match.reference, ++requested);
-    return true;
 }
 
 void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
@@ -176,6 +265,10 @@ void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
     model.spectrumReferenceDb = g.spectrumReferenceDb;
     model.spectrumMatchDb = g.spectrumMatchDb;
     model.numbers = g.numbers;
+    model.irWave = g.irWave;
+    model.irReferenceWave = g.irReferenceWave;
+    model.irEnvelopeDb = g.irEnvelopeDb;
+    model.irReferenceEnvelopeDb = g.irReferenceEnvelopeDb;
     graphMs = r.milliseconds;
     model.statusRight = statusRight();
     view.setModel (model);
@@ -184,10 +277,10 @@ void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
 void RoomMatchEditor::resetToMatch()
 {
     // The controls that come from the match return to it. Pre-delay, width, the cuts, mix and output are the
-    // engineer's own additions and stay.
-    for (const auto& id : view.knobs().knobIds())
-        if (plugin::comesFromMatch (id))
-            if (auto* parameter = owner.parameters().getParameter (id))
+    // engineer's own additions and stay, and so do the switches.
+    for (const auto& spec : roommatch::fdnb::controlSpecs())
+        if (spec.fromMatch)
+            if (auto* parameter = owner.parameters().getParameter (juce::String (spec.id.data(), spec.id.size())))
             {
                 parameter->beginChangeGesture();
                 parameter->setValueNotifyingHost (parameter->getDefaultValue());
@@ -199,7 +292,7 @@ void RoomMatchEditor::resetToMatch()
 juce::String RoomMatchEditor::statusLeft() const
 {
     const auto& match = owner.match();
-    return juce::String (RM_PRODUCT_NAME) + " " + roommatch::versionString()
+    return juce::String ("RoomMatch ") + roommatch::versionString()
            + (match.credit.isNotEmpty() ? juce::String::fromUTF8 ("   \xc2\xb7   Example: ") + match.credit : juce::String());
 }
 
