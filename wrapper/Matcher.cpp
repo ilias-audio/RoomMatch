@@ -42,10 +42,14 @@ juce::File ortLibrary()
                             juce::File (RM_ORT_LIBRARY) });
 }
 
+/** macOS bundles and the VST3 on Windows and Linux: Contents/Resources/models. The Standalone on Windows and Linux:
+    models/ beside the program. */
 juce::File modelBundle()
 {
     const juce::String id (RM_MODEL_ID);
+    const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
     return firstExisting ({ contents().getChildFile ("Resources").getChildFile ("models").getChildFile (id),
+                            exe.getSiblingFile ("models").getChildFile (id),
                             juce::File (RM_MODELS_DIR).getChildFile (id) });
 }
 

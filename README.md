@@ -20,7 +20,8 @@ adjust it with ordinary reverb controls, and watch its technical graphs.
   rather than a fixed convolution.
 - **Teaching.** See what each parameter does to the decay per octave, the energy decay relief and the spectrum.
 
-**Status:** pre-release, being built for a demo at DMRN+21 (11 December 2026). The plugin opens on a built-in
+**Status:** 1.0.0, the first public release, shown at DMRN+21 (11 December 2026). Ready-built downloads for macOS,
+Windows and Linux are on the Releases page; `INSTALL.md` says how to install them. The plugin opens on a built-in
 example room, with the reverb running in real time: the controls are host parameters and the graphs follow them.
 Drop an impulse response or a voice recording on the window (or use "Match a file...") to match its room.
 

@@ -1,0 +1,125 @@
+# Builds the plug-in (VST3, AU on macOS, Standalone) on macOS, Windows and Linux, runs the tests, and packages each
+# platform with the network and ONNX Runtime inside. A push to public-v1 builds and keeps the packages as workflow
+# artefacts; a tag v* also publishes them as a GitHub release, with INSTALL.md as its notes.
+name: Build and release
+
+on:
+  push:
+    branches: [public-v1]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest, build: build/mac }
+          - { name: Windows, os: windows-latest, build: build/win }
+          - { name: Linux, os: ubuntu-22.04, build: build/linux }
+    runs-on: ${{ matrix.os }}
+    env:
+      BUILD: ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Version
+        shell: bash
+        run: echo "VERSION=$(sed -n 's/^project(AutoRoomMatch VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)" >> "$GITHUB_ENV"
+
+      - name: Tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+
+      - name: Tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew list ninja >/dev/null 2>&1 || brew install ninja
+
+      - name: Compiler (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure (macOS)
+        if: runner.os == 'macOS'
+        run: cmake --preset mac -DRM_COPY_PLUGIN_AFTER_BUILD=OFF
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        run: cmake --preset win -DRM_COPY_PLUGIN_AFTER_BUILD=OFF
+
+      - name: Configure (Linux)
+        if: runner.os == 'Linux'
+        run: cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DRM_BUILD_PLUGIN=ON -DRM_COPY_PLUGIN_AFTER_BUILD=OFF
+
+      - name: Build
+        run: cmake --build ${{ matrix.build }} --parallel
+
+      - name: Test
+        run: ctest --test-dir ${{ matrix.build }} --output-on-failure
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          A="$BUILD/wrapper/RoomMatchPlugin_artefacts/Release"
+          N="RoomMatch-$VERSION-${{ matrix.name }}"
+          P="dist/$N"
+          mkdir -p "$P"
+          cp -R "$A/VST3/RoomMatch.vst3" "$P/"
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp -R "$A/AU/RoomMatch.component" "$A/Standalone/RoomMatch.app" "$P/"
+          else
+            cp -R "$A/Standalone" "$P/RoomMatch"
+          fi
+          cp INSTALL.md LICENSE THIRD_PARTY.md "$P/"
+          # The network must travel inside each package, or the plug-in says it is unavailable on another machine.
+          find "$P" \( -name 'estimator.onnx' -o -name '*onnxruntime*' \) -not -path '*.dSYM*' | sort
+          test "$(find "$P" -name estimator.onnx | wc -l)" -ge 2
+          test "$(find "$P" -name '*onnxruntime*' -not -name '*providers*' -not -path '*.dSYM*' | wc -l)" -ge 2
+          cd dist
+          case "$RUNNER_OS" in
+            macOS)   ditto -c -k --keepParent "$N" "$N.zip" ;;
+            Windows) 7z a -tzip "$N.zip" "$N" > /dev/null ;;
+            Linux)   tar czf "$N.tar.gz" "$N" ;;
+          esac
+          rm -rf "$N"
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RoomMatch-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "RoomMatch ${GITHUB_REF_NAME#v}" --notes-file INSTALL.md

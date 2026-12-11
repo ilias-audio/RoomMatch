@@ -33,6 +33,8 @@ models/roomnet-2026-10/   estimator.onnx, manifest.json (calibration, bounds, ru
 tests/         doctest unit and parity tests; golden/ holds float64 references from the research code
 tools/         mac_check.sh, check_public.sh, match_check, ui_snapshot, plugin_snapshot
 external/      JUCE 9.0.4 (submodule) and vendored libraries
+.github/workflows/release.yml   builds, tests and packages macOS, Windows and Linux; a tag v* publishes a release
+INSTALL.md     how to install the downloads (also the release notes)
 ```
 
 ## Build, test, debug
@@ -214,5 +216,9 @@ Check each before acting on it.
 - Commit subjects say what changed in plain words; bodies are short bullets with the measured evidence (errors,
   timings). Work on a branch and open a pull request; never force-push a shared branch.
 - `tools/check_public.sh` must pass before a commit: it keeps internal run names and paths out of the repository.
+- Releases: set the version in the top `CMakeLists.txt` (`project(... VERSION x.y.z)`), push, wait for the
+  "Build and release" workflow to pass on all three platforms, then push a tag `vx.y.z`: the workflow attaches the
+  three packages to a GitHub release. On Windows and Linux the build copies ONNX Runtime beside the plug-in's
+  binary and the model into `Contents/Resources/models` (the Standalone: `models/` beside the program).
 - Licences: code GNU AGPLv3 (JUCE under AGPLv3), network weights CC BY-NC 4.0 (`models/`). Add any new third-party
   code to `THIRD_PARTY.md`.

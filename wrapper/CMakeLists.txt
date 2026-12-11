@@ -105,6 +105,27 @@ if(APPLE)
                 VERBATIM)
         endif()
     endforeach()
+else()
+    # Windows and Linux: ONNX Runtime (with the providers library it loads from its own folder, where the archive has
+    # one) beside the plug-in's binary: the VST3's Contents/<arch>/ folder, or the Standalone's own folder. The model
+    # goes in the VST3's Contents/Resources/models, and in models/ beside the Standalone (Matcher's modelBundle).
+    get_filename_component(_rm_ort_libdir "${RM_ORT_LIBRARY}" DIRECTORY)
+    file(GLOB _rm_ort_shared "${_rm_ort_libdir}/*onnxruntime_providers_shared${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    set(_rm_ort_files "${RM_ORT_LIBRARY}" ${_rm_ort_shared})
+    if(TARGET RoomMatchPlugin_VST3)
+        add_custom_command(TARGET RoomMatchPlugin_VST3 POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy ${_rm_ort_files} "$<TARGET_FILE_DIR:RoomMatchPlugin_VST3>"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/models/${RM_MODEL_ID}"
+                    "$<TARGET_FILE_DIR:RoomMatchPlugin_VST3>/../Resources/models/${RM_MODEL_ID}"
+            VERBATIM)
+    endif()
+    if(TARGET RoomMatchPlugin_Standalone)
+        add_custom_command(TARGET RoomMatchPlugin_Standalone POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy ${_rm_ort_files} "$<TARGET_FILE_DIR:RoomMatchPlugin_Standalone>"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_SOURCE_DIR}/models/${RM_MODEL_ID}"
+                    "$<TARGET_FILE_DIR:RoomMatchPlugin_Standalone>/models/${RM_MODEL_ID}"
+            VERBATIM)
+    endif()
 endif()
 # Off for a side build that must not replace the installed plugin (same codes and bundle id): configure with
 # -DRM_COPY_PLUGIN_AFTER_BUILD=OFF.

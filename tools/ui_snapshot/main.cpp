@@ -149,7 +149,7 @@ int main (int argc, char** argv)
         choice ("directMode", "Direct mode", 0, 2, "Matched");
         choice ("monitor", "Monitor", 1, 3, "Match");
         choice ("audition", "Audition", 1, 4, "Voice");
-        model.statusLeft = juce::String::fromUTF8 ("RoomMatch 0.2.0   \xc2\xb7   Room network, October 2026 (non-commercial)");
+        model.statusLeft = juce::String::fromUTF8 ("RoomMatch 1.0.0   \xc2\xb7   Room network, October 2026 (non-commercial)");
         model.statusRight = juce::String::fromUTF8 ("Host 48 kHz   \xc2\xb7   graphs 120 ms");
         return model;
     };

@@ -7,7 +7,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "Target architectures")
 endif()
 
-project(AutoRoomMatch VERSION 0.2.0 LANGUAGES C CXX)
+project(AutoRoomMatch VERSION 1.0.0 LANGUAGES C CXX)
 
 # The one rename point: hosts, bundles and the Standalone's settings file derive from it. The bundle id keeps the
 # first name, as the AU/VST3 codes do, so that sessions saved before the rename still find the plugin.
