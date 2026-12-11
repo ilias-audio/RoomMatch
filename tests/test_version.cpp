@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <ostream>   // MSVC: doctest prints a failed string_view comparison through std::ostream
 #include <string_view>
 
 #include "roommatch/version.hpp"
