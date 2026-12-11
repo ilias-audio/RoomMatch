@@ -82,8 +82,11 @@ filled in advance on a machine with internet access.
 | `models/` | the network bundle: ONNX graph, manifest, golden cases, weights licence |
 | `assets/` | fonts and the built-in example rooms, with their credits |
 | `tests/` | unit and parity tests (doctest), with golden data from the research code |
-| `tools/` | `mac_check.sh` (Mac build and validation report), `check_public.sh` (release hygiene), `ui_snapshot` and `plugin_snapshot` (headless PNGs) |
+| `tools/` | `mac_check.sh` (Mac build and validation report), `check_public.sh` (release hygiene), `match_check` (match files from the command line), `ui_snapshot` and `plugin_snapshot` (headless PNGs and checks) |
 | `external/` | JUCE (submodule) and vendored libraries |
+
+Finding your way around the code: `CLAUDE.md` explains how it fits together, what must not break and the common
+tasks. It is written for people and for coding assistants such as Claude Code.
 
 ## Licence
 
