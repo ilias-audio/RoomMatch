@@ -133,6 +133,9 @@ std::optional<Match> loadExample (const juce::String& name)
             m.network = paramsFromJson (j->at ("network"), edge);
             if (j->contains ("fine_tuned"))
                 m.fineTuned = paramsFromJson (j->at ("fine_tuned"), edge);
+            if (j->contains ("notices"))
+                for (const auto& n : j->at ("notices"))
+                    m.notices.add (juce::String::fromUTF8 (n.get<std::string>().c_str()));
 
             int size = 0;
             const auto* raw = resource (text (j->at ("reference"), "file"), size);

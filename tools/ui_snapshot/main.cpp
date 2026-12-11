@@ -129,10 +129,15 @@ int main (int argc, char** argv)
             longest = std::max (longest, params.rt60[k]);
         }
         model.displaySeconds = static_cast<float> (std::clamp (1.25 * longest + 0.2, 1.0, 4.0));
+        roommatch::fdnb::PartEnergies parts;
         roommatch::ui::fillGraphs (model, analysed.get(),
-                                   roommatch::fdnb::renderImpulse (params, {}, static_cast<int> (reference.size()), false), isoScale);
+                                   roommatch::fdnb::renderImpulse (params, {}, static_cast<int> (reference.size()), false, &parts),
+                                   isoScale);
+        model.partLevels = { parts.direct, parts.early, parts.late, params.direct, params.erLevelDb, 0.0 };
+        for (const auto g : params.outGains)
+            model.partLevels.lateGainSq += g * g;
         roommatch::ui::fillEngine (model, params, base, c.predelayMs);
-        roommatch::ui::fillParams (model, c, params);
+        roommatch::ui::fillParams (model, c, params, base);
         const auto choice = [&] (const char* id, const char* name, int index, int count, const juce::String& text) {
             auto& p = model.params[id];
             p.name = name;
@@ -181,6 +186,15 @@ int main (int argc, char** argv)
     edited.bandToneDb[7] = -6.0;
     edited.lineOutDb[4] = -9.0;
     edited.earlyLength = 2.0;
+
+    // Every control's reading and tooltip, edited state, for proofreading what the interface says.
+    {
+        juce::String tips;
+        for (const auto& [id, p] : modelFor (edited).params)
+            tips << id << " = " << p.text << (p.active ? "" : "   (dimmed)") << "\n    " << p.tooltip << "\n\n";
+        if (! dir.getChildFile ("tooltips.txt").replaceWithText (tips))
+            return 1;
+    }
 
     for (const auto& shot : shots)
     {

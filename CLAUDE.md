@@ -1,4 +1,4 @@
-# AutoRoomMatch: notes for Claude
+# RoomMatch: notes for Claude
 
 A reverb plugin (VST3, AU, Standalone) that sets its own controls from a room recording. Drop an impulse response
 or a voice recording on the window: a small network (ONNX) predicts every knob of a real-time feedback delay
@@ -195,17 +195,18 @@ not stored, so the graphs compare with it only after the file is dropped again (
 
 - No resampling: at 44.1 kHz the reverb (and Monitor Reference) plays about 9 % longer and lower (the editor shows
   a notice). Set REAPER's device to 48 kHz.
-- Not yet built: the dry-file player (Audition has a built-in voice, drums and clicks instead), overriding the
-  IR/recording guess, WAV/preset export and preset import, the first-run Fine-tune overlay, global settings (Core ML
+- Not yet built: the dry-file player (Audition has a built-in voice, drums and clicks instead), WAV/preset export and preset import, the first-run Fine-tune overlay, global settings (Core ML
   switch, Round delays switch, last folder), position interpolation in the interface.
-- The built-in examples are one room (the meeting room); other rooms are dropped as files.
+- The built-in examples are six measured rooms (meeting room, office, theatre, studio, concert hall, cathedral), all
+  impulse responses; recordings are dropped as files. `tools/match_check --examples` makes new ones.
 - Core ML exists in `Estimator::Options` but nothing turns it on; the plugin runs the network on the CPU.
 - Speech only: the network was trained on speech; music matches poorly (a notice says so). Listen needs speech.
 - Fine-tune bounds cap decay at about 4 s: longer rooms decay sooner (a notice says so). Monitor Reference plays
   the first 4 s of an IR.
-- The plugin's name in hosts is still `AutoRoomMatch` (`PRODUCT_NAME` in `CMakeLists.txt`); the interface says
-  RoomMatch. Renaming the product renames the bundles: delete the old ones from `~/Library/Audio/Plug-Ins/` after,
-  or hosts see two plugins with the same codes.
+- The product was renamed from AutoRoomMatch to RoomMatch (0.2.0, `PRODUCT_NAME` in `CMakeLists.txt`). The bundle
+  id (`com.github.ilias-audio.autoroommatch`) and the codes `Iaud` / `Arm1` keep the first name, so saved sessions
+  still load. A Mac that had the old build needs `AutoRoomMatch.vst3` / `.component` deleted from
+  `~/Library/Audio/Plug-Ins/`, or hosts see two plugins with the same codes.
 
 ## Suspects (noticed while reading the code; none verified)
 

@@ -54,7 +54,7 @@ public:
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
+    const juce::String getProgramName (int) override { return "Default"; }   // the VST3 validator wants a name
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock&) override;
@@ -78,10 +78,22 @@ public:
     /** The rate the host runs at (0 before prepareToPlay). */
     double hostSampleRate() const noexcept { return hostRate.load(); }
 
-    /** Matches a file on the matcher's thread; the knobs change when it is done. Message thread. */
+    /** Matches a file on the matcher's thread, as the kind the Match as switch shows; the knobs change when it is
+        done. Message thread. */
     void matchFile (const juce::File&);
     /** The same, on the calling thread (the headless tool); false with the reason in matchStatus() on failure. */
     bool matchFileNow (const juce::File&);
+
+    /** The Match as switch: whether files are matched as impulse responses (else as reverberant speech). It follows
+        whatever is loaded (a file, an example, Listen, a session); setting it matches the last file again as that
+        kind, unless that file is already loaded as it (`matchAgain` false: only the switch, for the headless tool,
+        which matches by hand). Message thread. */
+    bool matchAsImpulseResponse() const noexcept { return asImpulseResponse.load(); }
+    void setMatchAsImpulseResponse (bool, bool matchAgain = true);
+    /** When the last file looked like the other kind than it was matched as: the question to ask, and the kind to
+        offer (true: impulse response). Empty otherwise. Message thread. */
+    const juce::String& kindQuestion() const noexcept { return question; }
+    bool kindOfferedIsImpulseResponse() const noexcept { return offerImpulseResponse; }
     /** Loads built-in example `index` of roommatch::plugin::exampleNames(). Message thread. */
     void loadExample (int index);
     bool matching() const noexcept { return matcher.busy(); }
@@ -145,6 +157,12 @@ private:
 
     juce::String status;
     std::atomic<int> version { 0 };   // setStateInformation may run on a host thread
+
+    // The Match as switch (setStateInformation may set it on a host thread) and its question (message thread).
+    std::atomic<bool> asImpulseResponse { true };
+    juce::File lastFile;                                   // the last file asked for, matched or not
+    juce::String question;
+    bool offerImpulseResponse = false;
 
     // Listening (message thread, except the FIFO's writer and the flag).
     std::atomic<bool> listening { false };

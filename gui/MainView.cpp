@@ -110,13 +110,17 @@ MainView::MainView()
         if (onMatchButton != nullptr)
             onMatchButton();
     };
-    card.onResetToMatch = [this] {
+    header.onResetToMatch = [this] {
         if (onResetToMatch != nullptr)
             onResetToMatch();
     };
     card.onExample = [this] (int index) {
         if (onExample != nullptr)
             onExample (index);
+    };
+    card.onMatchAsChange = [this] (bool impulseResponse) {
+        if (onMatchAsChange != nullptr)
+            onMatchAsChange (impulseResponse);
     };
     card.onFineTuneChange = [this] (bool on) {
         if (onFineTuneChange != nullptr)

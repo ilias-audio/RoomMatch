@@ -65,13 +65,14 @@ EnginePage::EnginePage()
                    { { "direct", "Level" }, { "predelay", "Pre-delay" } }),
       earlyBlock ("Early reflections",
                   "The first echoes from nearby walls: when they start, how long they last, how quickly they "
-                  "thicken and how loud they are.",
-                  { { "earlyOnset", "Onset" }, { "earlyLength", "Length" }, { "earlyDensity", "Density" }, { "early", "Level" } })
+                  "thicken (as in a room of that volume) and how loud they are.",
+                  { { "earlyOnset", "Onset" }, { "earlyLength", "Length" }, { "earlyDensity", "Volume" }, { "early", "Level" } })
 {
     directBlock.info = [] (const ViewModel& m) {
         const auto* extra = m.param ("predelay");
         const auto arrives = juce::jmax (0.0f, m.engine.predelayMs - (extra != nullptr ? extra->value : 0.0f));
-        return "It arrives after " + juce::String (arrives, 1) + " ms, at " + minus (m.engine.directDb, 1) + " dB.";
+        return "It arrives after " + juce::String (arrives, 1) + " ms, through a path gain of " + minus (m.engine.directDb, 1)
+               + " dB.";
     };
     earlyBlock.info = [] (const ViewModel& m) {
         return "They start " + juce::String (m.engine.earlyOnsetMs, 1) + " ms after the direct sound, fade within "

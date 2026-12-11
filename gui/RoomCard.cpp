@@ -22,7 +22,8 @@ juce::TextLayout noticeLayout (const juce::String& text, float width)
 RoomCard::RoomCard()
 {
     setOpaque (true);
-    matchButton.setTooltip ("Choose an impulse response or a voice recording to match its room. You can also drop a file anywhere on the window.");
+    matchButton.setTooltip ("Choose an impulse response or a voice recording to match its room, as the kind chosen above. "
+                            "You can also drop a file anywhere on the window.");
     matchButton.onClick = [this] {
         if (onMatchButton != nullptr)
             onMatchButton();
@@ -30,11 +31,6 @@ RoomCard::RoomCard()
     examplesButton.setChevron (true);
     examplesButton.setTooltip ("Built-in rooms to start from.");
     examplesButton.onClick = [this] { showExamples(); };
-    resetButton.setTooltip ("Return every control that comes from the match to it. Pre-delay, width, the cuts, mix and output stay.");
-    resetButton.onClick = [this] {
-        if (onResetToMatch != nullptr)
-            onResetToMatch();
-    };
     fineTune.onClick = [this] {
         if (model == nullptr)
             return;
@@ -45,10 +41,25 @@ RoomCard::RoomCard()
     };
     fineTuneInfo.setTooltip ("Fine-tune corrects the network's decay and colour against the impulse response itself. "
                              "Off: the network's guess alone.");
-    for (auto* c : std::initializer_list<juce::Component*> { &matchButton, &examplesButton, &resetButton })
+    matchAs.setTooltips ({ "Impulse response: the file is the room's answer to a click, a clap or a sweep. The network "
+                           "hears its first 4 s, then Fine-tune corrects the decay and colour against it. Choosing this "
+                           "matches the last file again this way.",
+                           "Reverberant speech: the file is someone talking in the room. The network hears up to eight "
+                           "4 s windows of speech; there is no Fine-tune, as there is no response to compare with. "
+                           "Choosing this matches the last file again this way. Listen always matches this way." });
+    matchAs.onChange = [this] (int index) {
+        if (onMatchAsChange != nullptr)
+            onMatchAsChange (index == 0);
+    };
+    questionButton.onClick = [this] {
+        if (model != nullptr && onMatchAsChange != nullptr)
+            onMatchAsChange (model->kindOfferIsImpulseResponse);
+    };
+    for (auto* c : std::initializer_list<juce::Component*> { &matchButton, &examplesButton, &matchAs })
         addAndMakeVisible (c);
     addChildComponent (fineTune);
     addChildComponent (fineTuneInfo);
+    addChildComponent (questionButton);
 }
 
 void RoomCard::setModel (const ViewModel* m)
@@ -61,6 +72,11 @@ void RoomCard::setModel (const ViewModel* m)
         examplesButton.setEnabled (! model->examples.isEmpty());
         fineTune.setAccent (accent);
         fineTune.setToggleState (model->fineTuneOn, juce::dontSendNotification);
+        matchAs.setAccent (accent);
+        matchAs.setSelected (model->matchAsImpulseResponse ? 0 : 1);
+        matchAs.setItemEnabled (0, model->impulseResponseChoosable);
+        questionButton.setAccent (accent);
+        questionButton.setButtonText (model->kindOfferIsImpulseResponse ? "Match as impulse response" : "Match as speech");
     }
     resized();
     repaint();
@@ -93,6 +109,14 @@ void RoomCard::resized()
     infoArea = r.removeFromTop (18);
     r.removeFromTop (spacing + 4);
 
+    // Match as: side by side when both fit, else one above the other.
+    matchAsLabelArea = r.removeFromTop (16);
+    r.removeFromTop (4);
+    const auto sideBySide = matchAs.getIdealWidth() <= static_cast<float> (r.getWidth());
+    matchAs.setVertical (! sideBySide);
+    matchAs.setBounds (r.removeFromTop (sideBySide ? 30 : 56));
+    r.removeFromTop (spacing + 4);
+
     auto buttons = r.removeFromTop (34);
     examplesButton.setBounds (buttons.removeFromRight (104));
     buttons.removeFromRight (spacing);
@@ -109,10 +133,25 @@ void RoomCard::resized()
         fineTuneInfo.setBounds (row.removeFromLeft (22));
         r.removeFromTop (4);
     }
+
+    // The question when the last file looked like the other kind: its words, and a button that answers yes.
+    const auto asking = model != nullptr && model->kindQuestion.isNotEmpty();
+    questionButton.setVisible (asking);
+    questionArea = {};
+    if (asking)
+    {
+        const auto textWidth = static_cast<float> (r.getWidth() - 24);
+        questionText = noticeLayout (model->kindQuestion, textWidth);
+        const auto h = juce::roundToInt (questionText.getHeight()) + 16 + 30 + 10;
+        questionArea = r.removeFromTop (h);
+        auto inside = questionArea.reduced (10, 8).withTrimmedLeft (3);
+        const auto buttonRow = inside.removeFromBottom (30);
+        questionButton.setBounds (buttonRow.withWidth (juce::jmin (buttonRow.getWidth(),
+                                                                   juce::roundToInt (questionButton.getIdealWidth()))));
+        r.removeFromTop (spacing);
+    }
     noteArea = r.removeFromTop (36);
     r.removeFromTop (spacing);
-    resetButton.setBounds (r.removeFromTop (32));
-    r.removeFromTop (2 * spacing);
     legendArea = r.removeFromTop (18);
     r.removeFromTop (2 * spacing);
     noticesArea = r.withTrimmedBottom (pad);
@@ -128,21 +167,10 @@ void RoomCard::paint (juce::Graphics& g)
     const auto& m = *model;
     const auto accent = accentFor (m);
 
-    // Title, and what the file was detected as.
-    auto title = titleArea.toFloat();
+    // Title (what the file is matched as is the switch below).
     g.setColour (colours::ink);
     g.setFont (font (15.0f, Weight::semibold));
-    g.drawText ("Reference", title, juce::Justification::centredLeft);
-    const auto kind = m.source == ViewModel::Source::impulseResponse ? juce::String ("Impulse response") : juce::String ("Recording");
-    const auto chipFont = font (12.0f, Weight::semibold);
-    const auto chip = title.removeFromRight (textWidth (chipFont, kind) + 20.0f).withSizeKeepingCentre (textWidth (chipFont, kind) + 20.0f, 20.0f);
-    g.setColour (accent.withAlpha (0.16f));
-    g.fillRoundedRectangle (chip, 10.0f);
-    g.setColour (accent.withAlpha (0.8f));
-    g.drawRoundedRectangle (chip.reduced (0.5f), 10.0f, 1.0f);
-    g.setColour (colours::ink);
-    g.setFont (chipFont);
-    g.drawText (kind, chip, juce::Justification::centred);
+    g.drawText ("Reference", titleArea.toFloat(), juce::Justification::centredLeft);
 
     g.setColour (colours::ink.withAlpha (0.9f));
     g.setFont (font (13.5f));
@@ -192,6 +220,17 @@ void RoomCard::paint (juce::Graphics& g)
     g.setColour (colours::muted);
     g.setFont (font (12.5f));
     g.drawText (m.cardInfo, infoArea, juce::Justification::centredLeft, true);
+    g.drawText ("Match the file as", matchAsLabelArea, juce::Justification::centredLeft, true);
+
+    if (! questionArea.isEmpty())
+    {
+        auto box = questionArea.toFloat();
+        g.setColour (colours::background.withAlpha (0.7f));
+        g.fillRoundedRectangle (box, 6.0f);
+        g.setColour (accent);
+        g.fillRoundedRectangle (box.removeFromLeft (3.0f), 1.5f);
+        questionText.draw (g, box.reduced (10.0f, 8.0f).withTrimmedLeft (1.0f).withHeight (questionText.getHeight()));
+    }
 
     g.setFont (font (13.0f));
     g.setColour (colours::muted);

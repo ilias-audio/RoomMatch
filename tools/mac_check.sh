@@ -76,11 +76,16 @@ for CANDIDATE in "/Applications/pluginval.app/Contents/MacOS/pluginval" "$(comma
     fi
 done
 if [ -n "$PLUGINVAL" ]; then
-    run "$PLUGINVAL" --strictness-level 5 --validate-in-process --output-dir "$BUILD/pluginval" \
-        --validate "$HOME/Library/Audio/Plug-Ins/VST3/$NAME.vst3"
+    # pluginval 2 takes the plugin as an argument and has no --validate-in-process; 1.x needs both flags.
+    if "$PLUGINVAL" --version 2>/dev/null | grep -q -- "- 1\."; then
+        run "$PLUGINVAL" --strictness-level 5 --validate-in-process --output-dir "$BUILD/pluginval" \
+            --validate "$HOME/Library/Audio/Plug-Ins/VST3/$NAME.vst3"
+    else
+        run "$PLUGINVAL" --strictness-level 5 --output-dir "$BUILD/pluginval" "$HOME/Library/Audio/Plug-Ins/VST3/$NAME.vst3"
+    fi
 else
     log ""
-    log "pluginval not found (put pluginval 1.0.4 in /Applications to include it)"
+    log "pluginval not found (put pluginval in /Applications to include it)"
 fi
 
 run ctest --preset "$PRESET"

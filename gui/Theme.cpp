@@ -22,13 +22,21 @@ const Typefaces& typefaces()
     return t;
 }
 
-constexpr float tooltipWidth = 300.0f, tooltipPad = 10.0f, tooltipFont = 13.5f;
+constexpr float tooltipWidth = 340.0f, tooltipPad = 10.0f, tooltipFont = 13.5f;
 
 juce::TextLayout tooltipLayout (const juce::String& text)
 {
     juce::AttributedString s;
     s.setJustification (juce::Justification::topLeft);
-    s.append (text, font (tooltipFont), colours::ink);
+    // A control's tip starts with its name ("Late: the level of ..."): set the name in bold.
+    const auto colon = text.indexOf (": ");
+    if (colon > 0 && colon < 40)
+    {
+        s.append (text.substring (0, colon + 1), font (tooltipFont, Weight::semibold), colours::ink);
+        s.append (text.substring (colon + 1), font (tooltipFont), colours::ink);
+    }
+    else
+        s.append (text, font (tooltipFont), colours::ink);
     juce::TextLayout layout;
     layout.createLayoutWithBalancedLineLengths (s, tooltipWidth);
     return layout;

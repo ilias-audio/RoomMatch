@@ -64,6 +64,7 @@ RoomMatchEditor::RoomMatchEditor (RoomMatchProcessor& p)
     view.onResetToMatch = [this] { resetToMatch(); };
     view.onMatchButton = [this] { chooseFile(); };
     view.onExample = [this] (int index) { owner.loadExample (index); refresh (true); };
+    view.onMatchAsChange = [this] (bool impulseResponse) { owner.setMatchAsImpulseResponse (impulseResponse); refresh (true); };
     view.onListen = [this] { owner.setListening (! owner.isListening()); refresh (false, false); };
 
     // Any size and shape: the view reflows its pages for the window it is given.
@@ -165,7 +166,7 @@ void RoomMatchEditor::refresh (bool force, bool requestGraphs)
     effective = roommatch::fdnb::applyControls (base, controls);
 
     // Every control's value and text, the switches, and the engine as it runs.
-    roommatch::ui::fillParams (model, controls, effective);
+    roommatch::ui::fillParams (model, controls, effective, base);
     auto& state = owner.parameters();
     addChoice (model, state, param::directMode);
     addChoice (model, state, param::monitor);
@@ -192,6 +193,10 @@ void RoomMatchEditor::refresh (bool force, bool requestGraphs)
     model.source = match.impulseResponse ? ViewModel::Source::impulseResponse : ViewModel::Source::recording;
     model.fineTuneOn = fineTune;
     model.fineTuneAvailable = match.fineTuned.has_value();
+    model.matchAsImpulseResponse = owner.matchAsImpulseResponse();
+    model.impulseResponseChoosable = ! listening;
+    model.kindQuestion = owner.matching() ? juce::String() : owner.kindQuestion();
+    model.kindOfferIsImpulseResponse = owner.kindOfferedIsImpulseResponse();
     model.examples = plugin::exampleNames();
     model.exampleIndex = match.path.isEmpty() && ! match.live ? model.examples.indexOf (match.name) : -1;
 
@@ -216,7 +221,7 @@ void RoomMatchEditor::refresh (bool force, bool requestGraphs)
                                + (base.edgeHz >= 20000.0 ? juce::String ("full bandwidth")
                                                          : "band-limited at " + juce::String (base.edgeHz / 1000.0, 1) + " kHz")
                          : juce::String (model.cardSeconds, 1) + " s   " + juce::String (static_cast<int> (match.cardWindowsSec.size()))
-                               + " windows of 4 s heard";
+                               + (match.cardWindowsSec.size() == 1 ? " window" : " windows") + " of 4 s heard";
 
     model.notices = match.notices;
     if (rate > 0.0 && std::abs (rate - roommatch::fdnb::kFs) > 1.0)
@@ -269,6 +274,10 @@ void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
     model.irReferenceWave = g.irReferenceWave;
     model.irEnvelopeDb = g.irEnvelopeDb;
     model.irReferenceEnvelopeDb = g.irReferenceEnvelopeDb;
+    // The level readouts read the render's energies: refresh the controls' texts now they have new ones.
+    model.partLevels = g.partLevels;
+    if (shownSettings.has_value())
+        roommatch::ui::fillParams (model, shownSettings->controls, effective, owner.activeBase());
     graphMs = r.milliseconds;
     model.statusRight = statusRight();
     view.setModel (model);

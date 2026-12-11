@@ -442,6 +442,15 @@ void KnobStrip::setModel (const ViewModel& m)
             const auto match = p->fromMatch ? neutral : -1.0f;
             const auto origin = p->fromMatch || k.id == "mix" ? 0.0f : juce::jlimit (0.0f, 1.0f, neutral);
             setKnobDisplay (k.id, p->text, match, origin);
+            if (s.getTooltip() != p->tooltip)
+                s.setTooltip (p->tooltip);
+            if (k.active != p->active)
+            {
+                k.active = p->active;
+                s.setAlpha (k.active ? 1.0f : 0.35f);
+                const auto b = s.getBounds();
+                repaint (b.withY (b.getY() - 18).withHeight (b.getHeight() + 42).expanded (14, 0));
+            }
         }
 
     if (const auto* p = m.param ("directMode"))
@@ -567,10 +576,10 @@ void KnobStrip::paint (juce::Graphics& g)
         for (const auto& k : grp.knobs)
         {
             const auto b = k.slider->getBounds();
-            g.setColour (colours::muted);
+            g.setColour (k.active ? colours::muted : colours::faint);
             g.setFont (font (12.5f));
             g.drawText (k.label, b.withY (b.getY() - 18).withHeight (16).expanded (12, 0), juce::Justification::centred);
-            g.setColour (colours::ink);
+            g.setColour (k.active ? colours::ink : colours::faint);
             g.setFont (font (13.0f, Weight::semibold));
             g.drawText (k.value, b.withY (b.getBottom() + 2).withHeight (18).expanded (12, 0), juce::Justification::centred);
         }

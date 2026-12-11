@@ -24,11 +24,14 @@ struct ViewModel
     struct Param
     {
         juce::String name, text;
+        juce::String tooltip;       // what the control does exactly, its matched value and the trim on it
         float value = 0.0f, lo = 0.0f, hi = 1.0f, neutral = 0.0f;
         bool logScale = false;
         bool fromMatch = false;     // has a matched position (its neutral value) to mark
+        bool active = true;         // false: it does nothing in the current Direct mode (drawn dimmed)
     };
     std::map<juce::String, Param> params;     // by parameter id (wrapper/Parameters.h, core ControlSpecs)
+    bool editedFromMatch = false;             // a control that comes from the match is off it (Reset to match)
 
     const Param* param (const juce::String& id) const
     {
@@ -70,6 +73,13 @@ struct ViewModel
     bool fineTuneAvailable = false;     // the match has a fine-tuned set (impulse responses)
     juce::StringArray notices;          // plain-language warnings
 
+    // The Match as switch: how files are matched (it follows what is loaded), whether impulse response can be chosen
+    // (not while listening), and the question to ask when the last file looked like the other kind.
+    bool matchAsImpulseResponse = true;
+    bool impulseResponseChoosable = true;
+    juce::String kindQuestion;               // empty: nothing to ask
+    bool kindOfferIsImpulseResponse = false; // what the question's button matches the file as
+
     // ------------------------------------------------------------------------------------------- graphs
 
     // Time shown by the energy decay and relief graphs: the part of the decay that exists,
@@ -105,6 +115,15 @@ struct ViewModel
     // response's loudest millisecond, over the whole response (4 s).
     std::vector<float> irWave, irReferenceWave;
     std::vector<float> irEnvelopeDb, irReferenceEnvelopeDb;
+
+    // Each part's energy as heard (core fdnb::partEnergies: after its own filters, the tone EQ and the output EQ) for
+    // a click at 0 dB, from the last render, with the gains it was rendered with; energies < 0 until a render has come
+    // back. The Direct, Early and Late readouts scale them by the gains now, so they follow their knobs at once.
+    struct PartLevels
+    {
+        double direct = -1.0, early = -1.0, late = -1.0;
+        double directGain = 0.0, earlyLevelDb = 0.0, lateGainSq = 0.0;
+    } partLevels;
 
     // ------------------------------------------------------------------------------------------- the engine
 

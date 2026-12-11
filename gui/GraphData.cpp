@@ -275,11 +275,62 @@ juce::String formatControl (const juce::String& id, double v)
     return signedDb (v);
 }
 
-void fillParams (ViewModel& m, const fdnb::Controls& c, const fdnb::Params& p)
+void fillParams (ViewModel& m, const fdnb::Controls& c, const fdnb::Params& p, const fdnb::Params& atMatch)
 {
     const auto specs = fdnb::controlSpecs();
+    const auto deg = juce::String::fromUTF8 ("\xc2\xb0");
+    const auto times = juce::String::fromUTF8 ("\xc3\x97");
+    const auto cubic = juce::String::fromUTF8 (" m\xc2\xb3");
     const auto seconds = [] (double s) { return s < 1.0 ? juce::String (juce::roundToInt (1000.0 * s)) + " ms" : juce::String (s, 2) + " s"; };
+    const auto milliseconds = [] (double samples) { return juce::String (1000.0 * samples / fdnb::kFs, 1) + " ms"; };
+    const auto signedDb = [] (double x) {
+        return std::abs (x) < 0.05 ? juce::String ("0.0 dB") : (x > 0.0 ? "+" : "") + juce::String (x, 1) + " dB";
+    };
+    const auto gainDb = [] (double g) { return 20.0 * std::log10 (std::max (std::abs (g), 1e-9)); };
+    const auto factor = [&] (double v) { return times + juce::String (v, 2); };
+    const auto degrees = [&] (double radians) { return juce::String (juce::roundToInt (radians * 180.0 / std::numbers::pi)) + deg; };
+    const auto mean = [] (const std::array<double, fdnb::kBands>& v, std::size_t from, std::size_t to) {
+        double sum = 0.0;
+        for (auto k = from; k <= to; ++k)
+            sum += v[k];
+        return sum / static_cast<double> (to - from + 1);
+    };
+    // How evenly the matrix splits each pair of lines, over the three 2 x 2 blocks: |sin 2 theta| is 0 at 0 and 90
+    // degrees (kept apart, or swapped) and 1 at 45 (an equal split).
+    const auto mixing = [] (const std::array<double, 3>& angles) {
+        double sum = 0.0;
+        for (const auto a : angles)
+            sum += std::abs (std::sin (2.0 * a));
+        return 100.0 * sum / 3.0;
+    };
+    const auto signedGain = [] (double g) {
+        return juce::String (g < 0.0 ? "-" : "+") + juce::String (std::abs (g), std::abs (g) < 0.095 ? 3 : 2);
+    };
+    const auto gainNote = [&] (double g) {
+        return signedGain (g) + " (" + signedDb (gainDb (g)) + (g < 0.0 ? ", polarity inverted)" : ")");
+    };
+    static const char* const bandNames[] = { "63 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz" };
+    static const char* const anglePairs[] = { "lines 1-4 with lines 5-8 (1 and 5, 2 and 6, 3 and 7, 4 and 8)",
+                                              "lines two apart (1 and 3, 2 and 4, 5 and 7, 6 and 8)",
+                                              "neighbouring lines (1 and 2, 3 and 4, 5 and 6, 7 and 8)" };
     const auto delays = fdnb::delayLengths (p, true);
+    const auto delaysAtMatch = fdnb::delayLengths (atMatch, true);
+
+    // The three levels, each as the energy that part gives at the output for a click at 0 dB (after its own filters,
+    // the tone EQ and the output EQ), from the last render, moved by how far its gain has moved since.
+    const auto& parts = m.partLevels;
+    double gainSq = 0.0;
+    for (const auto g : p.outGains)
+        gainSq += g * g;
+    const auto levelsKnown = parts.direct > 0.0 && parts.early > 0.0 && parts.late > 0.0 && parts.lateGainSq > 0.0
+                             && gainSq > 0.0 && std::abs (parts.directGain) > 0.0;
+    const auto directDb = levelsKnown ? 10.0 * std::log10 (parts.direct) + gainDb (p.direct) - gainDb (parts.directGain) : 0.0;
+    const auto earlyDb = levelsKnown ? 10.0 * std::log10 (parts.early) + (p.erLevelDb + gainDb (p.direct))
+                                           - (parts.earlyLevelDb + gainDb (parts.directGain))
+                                     : 0.0;
+    const auto lateDb = levelsKnown ? 10.0 * std::log10 (parts.late * gainSq / parts.lateGainSq) : 0.0;
+
+    m.editedFromMatch = false;
     for (std::size_t i = 0; i < specs.size(); ++i)
     {
         const auto& s = specs[i];
@@ -292,23 +343,192 @@ void fillParams (ViewModel& m, const fdnb::Controls& c, const fdnb::Params& p)
         out.neutral = static_cast<float> (s.neutral);
         out.logScale = s.scale == fdnb::ControlScale::log;
         out.fromMatch = s.fromMatch;
+        out.active = true;
         out.text = formatControl (id, out.value);
-        if (id == "decay")
+
+        const auto untouched = std::abs (out.value - out.neutral) <= 1e-5f * (out.hi - out.lo);
+        if (s.fromMatch && ! untouched)
+            m.editedFromMatch = true;
+        const auto change = ! s.fromMatch ? juce::String()
+                            : untouched   ? juce::String (" Knob untouched.")
+                                          : " Knob: " + formatControl (id, out.value) + " on the match.";
+        const auto k = static_cast<std::size_t> (std::max (0, id.getTrailingIntValue()));
+
+        if (id == "predelay")
+            out.tooltip = "Pre-delay: an extra gap between the direct sound and the reverb (early reflections and tail), on top "
+                          "of the room's own timing. Your addition, not from the match: Reset to match leaves it.";
+        else if (id == "decay")
+        {
             out.text = seconds (0.5 * (p.rt60[3] + p.rt60[4]));
+            out.tooltip = "Decay: the reverberation time (T60) at 500 Hz and 1 kHz, how long the tail takes to fall by 60 dB. "
+                          "The knob scales all nine octave decay times together (" + times + "0.25 to " + times + "4); each "
+                          "delay line's loss filter is then set to lose 60 dB in that time (Jot's rule). Matched: "
+                          + seconds (0.5 * (atMatch.rt60[3] + atMatch.rt60[4])) + "." + change;
+        }
+        else if (id == "bassDecay")
+        {
+            out.text = seconds (mean (p.rt60, 0, 1));
+            out.tooltip = "Bass decay: the decay time at 63 and 125 Hz (their mean is shown). The knob scales those two octaves, "
+                          "and 250 Hz half as much on a log scale, " + times + "0.5 to " + times + "2. Matched: "
+                          + seconds (mean (atMatch.rt60, 0, 1)) + "." + change;
+        }
+        else if (id == "trebleDecay")
+        {
+            out.text = seconds (mean (p.rt60, 6, 8));
+            out.tooltip = "Treble decay: the decay time at 4, 8 and 16 kHz (their mean is shown). The knob scales those three "
+                          "octaves, and 2 kHz half as much on a log scale, " + times + "0.25 to " + times + "2. Matched: "
+                          + seconds (mean (atMatch.rt60, 6, 8)) + "." + change;
+        }
+        else if (id == "size")
+        {
+            out.text = factor (p.size);
+            const auto [shortest, longest] = std::minmax_element (delays.begin(), delays.end());
+            out.tooltip = "Size: the engine's size factor, how big the room is. It multiplies every delay line's length (now "
+                          + milliseconds (*shortest) + " to " + milliseconds (*longest) + "), the early reflections' onset "
+                          "and length, and the room volume (by size cubed). Matched: " + factor (atMatch.size) + "." + change;
+        }
+        else if (id == "diffusion")
+        {
+            out.text = juce::String (juce::roundToInt (mixing (p.diffusion))) + " %";
+            out.tooltip = "Diffusion: how evenly the mixing matrix spreads each delay line into the others, over its three "
+                          "angles: 0 % when they sit at 0" + deg + " or 90" + deg + " (pairs of lines kept apart, or swapped), "
+                          "100 % when all are at 45" + deg + " (equal splits: the Hadamard matrix). The knob turns all three "
+                          "angles toward 45" + deg + " (right) or toward 0" + deg + " or 90" + deg + " (left). Matched: "
+                          + juce::String (juce::roundToInt (mixing (atMatch.diffusion))) + " %." + change;
+        }
+        else if (id == "width")
+            out.tooltip = "Width: the reverb's stereo spread. At 0 % it is the model exactly, the same on both sides (the model "
+                          "is mono). Turning it up adds a side signal made from decorrelated early reflections and tail, "
+                          "keeping the total power; the direct sound stays in the centre. Not from the match.";
+        else if (id == "direct")
+        {
+            if (levelsKnown)
+                out.text = signedDb (directDb);
+            out.active = c.directMatched;
+            out.tooltip = "Direct: the level of the direct sound, the part that travels straight from the source: its energy "
+                          "at the output for a click at 0 dB, after its matched damping and EQ and the output EQ. The knob "
+                          "is the direct path's gain (matched: " + signedDb (gainDb (atMatch.direct)) + "); the early "
+                          "reflections keep their level when it moves." + change
+                          + (c.directMatched ? juce::String()
+                                             : juce::String (" It does nothing now: in From input mode your dry signal "
+                                                             "replaces the matched direct sound."));
+        }
+        else if (id == "early")
+        {
+            if (levelsKnown)
+                out.text = signedDb (earlyDb);
+            out.tooltip = "Early: the level of the early reflections, the first echoes from nearby surfaces: their energy at "
+                          "the output for a click at 0 dB, after the tone and output EQ. They are shaped velvet noise: Onset, "
+                          "Length and Volume on the Engine page set when they start, how long they last and how fast they "
+                          "thicken. The network sets their energy " + signedDb (atMatch.erLevelDb) + " relative to the direct "
+                          "path's gain." + change;
+        }
+        else if (id == "late")
+        {
+            if (levelsKnown)
+                out.text = signedDb (lateDb);
+            out.tooltip = "Late: the level of the late reverb, the delay network's tail: its energy at the output for a click "
+                          "at 0 dB, after the tone and output EQ. The knob scales the eight output gains together. A longer "
+                          "decay raises it too, since the tail then lasts longer." + change;
+        }
+        else if (id == "low")
+        {
+            out.text = signedDb (p.toneDb[1]);
+            out.tooltip = "Low: the tone EQ's 63 Hz band (shown). The knob lifts or cuts the bottom of the reverb, early "
+                          "reflections and tail but not the direct sound: the low shelf (44 Hz) and the 63 Hz band fully, "
+                          "125 Hz by 75 %, 250 Hz by 40 % and 500 Hz by 10 %, so it acts as a gentle low shelf. Matched: "
+                          + signedDb (atMatch.toneDb[1]) + "." + change;
+        }
+        else if (id == "high")
+        {
+            out.text = signedDb (p.toneDb[9]);
+            out.tooltip = "High: the tone EQ's 16 kHz band (shown). The knob lifts or cuts the top of the reverb, early "
+                          "reflections and tail but not the direct sound: the high shelf (22.6 kHz) and the 16 kHz band fully, "
+                          "8 kHz by 75 %, 4 kHz by 40 % and 2 kHz by 10 %, so it acts as a gentle high shelf. Matched: "
+                          + signedDb (atMatch.toneDb[9]) + "." + change;
+        }
+        else if (id == "lowCut")
+            out.tooltip = "Low cut: a high-pass filter (Butterworth, 12 dB per octave) on the reverb's output, the matched direct "
+                          "sound included but not your dry input. Off at 20 Hz. Your addition, outside the model: Reset to "
+                          "match leaves it.";
+        else if (id == "highCut")
+            out.tooltip = "High cut: a low-pass filter (Butterworth, 12 dB per octave) on the reverb's output, the matched direct "
+                          "sound included but not your dry input. Off at 20 kHz. Your addition, outside the model: Reset to "
+                          "match leaves it.";
+        else if (id == "mix")
+        {
+            out.active = ! c.directMatched;
+            out.tooltip = juce::String ("Mix: the reverb against your dry input, in From input mode only. ")
+                          + (c.directMatched ? "It does nothing now: in Matched mode the matched room is the whole output, "
+                                               "and Direct, Early and Late set the balance."
+                                             : "0 % is your dry signal alone, 100 % adds the full reverb to it.");
+        }
+        else if (id == "output")
+            out.tooltip = "Output: the plugin's output level, after everything else.";
         else if (id.startsWith ("decayBand"))
-            out.text = seconds (p.rt60[static_cast<std::size_t> (id.getTrailingIntValue())]);
+        {
+            out.text = seconds (p.rt60[k]);
+            out.tooltip = juce::String ("Decay at ") + bandNames[k] + ": how long that octave takes to fall by 60 dB. Matched: "
+                          + seconds (atMatch.rt60[k]) + "." + change;
+        }
+        else if (id.startsWith ("toneBand"))
+        {
+            out.text = signedDb (p.toneDb[k + 1]);
+            out.tooltip = juce::String ("Tone at ") + bandNames[k] + ": the tone EQ's peak filter for that octave, on the early "
+                          "reflections and tail (not the direct sound). Matched: " + signedDb (atMatch.toneDb[k + 1]) + "." + change;
+        }
         else if (id.startsWith ("lineDelay"))
-            out.text = juce::String (1000.0 * delays[static_cast<std::size_t> (id.getTrailingIntValue())] / fdnb::kFs, 1) + " ms";
+        {
+            out.text = milliseconds (delays[k]);
+            out.tooltip = "Delay line " + juce::String (k + 1) + ": " + milliseconds (delays[k]) + " ("
+                          + juce::String (juce::roundToInt (delays[k])) + " samples), its base length times Size times its "
+                          "own factor. Each trip round it loses a set amount per octave (the coloured cells), which sets the "
+                          "decay. Matched: " + milliseconds (delaysAtMatch[k]) + "." + change;
+        }
+        else if (id.startsWith ("lineIn"))
+        {
+            out.text = signedGain (p.inGains[k]);
+            out.tooltip = "Input gain of line " + juce::String (k + 1) + " (b" + juce::String (k + 1) + "): how much of the input "
+                          "feeds this delay line, as the network set it: " + gainNote (p.inGains[k]) + ". The network's eight "
+                          "inputs are normalised (their squares sum to 1). Matched: " + signedGain (atMatch.inGains[k]) + "." + change;
+        }
+        else if (id.startsWith ("lineOut"))
+        {
+            out.text = signedGain (p.outGains[k]);
+            out.tooltip = "Output gain of line " + juce::String (k + 1) + " (c" + juce::String (k + 1) + "): how much of this "
+                          "delay line reaches the output: " + gainNote (p.outGains[k]) + ". Together the eight set the late "
+                          "level. Matched: " + signedGain (atMatch.outGains[k]) + "." + change;
+        }
         else if (id.startsWith ("angle"))
-            out.text = juce::String (juce::roundToInt (p.diffusion[static_cast<std::size_t> (id.getTrailingIntValue())] * 180.0
-                                                       / std::numbers::pi))
-                       + juce::String::fromUTF8 ("\xc2\xb0");
+        {
+            out.text = degrees (p.diffusion[k]);
+            out.tooltip = "Mixing angle " + juce::String (k + 1) + ": one of three 2" + times + "2 blocks whose Kronecker product "
+                          "is the 8" + times + "8 mixing matrix. It mixes " + anglePairs[k] + ". Each block is [cos, sin; sin, "
+                          "-cos] of the angle: 0" + deg + " keeps a pair apart, 45" + deg + " splits each line equally between "
+                          "the two, 90" + deg + " swaps them. The product is always orthogonal, so the matrix loses no energy "
+                          "and the loss filters alone set the decay; all three at 45" + deg + " give the Hadamard matrix, every "
+                          "line feeding every other equally. Matched: " + degrees (atMatch.diffusion[k]) + "." + change;
+        }
         else if (id == "earlyOnset")
+        {
             out.text = juce::String (p.erOnsetMs, 1) + " ms";
+            out.tooltip = "Onset: when the early reflections start, after the direct sound. Size scales it too. Matched: "
+                          + juce::String (atMatch.erOnsetMs, 1) + " ms." + change;
+        }
         else if (id == "earlyLength")
+        {
             out.text = juce::String (juce::roundToInt (p.erDecayMs)) + " ms";
+            out.tooltip = "Length: how long the early reflections take to fade by 60 dB. Size scales it too. Matched: "
+                          + juce::String (juce::roundToInt (atMatch.erDecayMs)) + " ms." + change;
+        }
         else if (id == "earlyDensity")
-            out.text = juce::String (juce::roundToInt (p.roomVolumeM3)) + juce::String::fromUTF8 (" m\xc2\xb3");
+        {
+            out.text = juce::String (juce::roundToInt (p.roomVolumeM3)) + cubic;
+            out.tooltip = "Volume: how fast the early reflections thicken, given as the volume of a room whose echoes thicken "
+                          "at that rate (echoes per second grow as time squared over the volume). A smaller room thickens "
+                          "faster. Size scales it by size cubed. Matched: " + juce::String (juce::roundToInt (atMatch.roomVolumeM3))
+                          + cubic + "." + change;
+        }
     }
 }
 } // namespace roommatch::ui

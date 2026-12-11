@@ -72,7 +72,8 @@ void operator delete[] (void* p, const std::nothrow_t&) noexcept { release (p); 
 
 TEST_CASE ("R4 the counter sees allocations")
 {
-    CHECK (countAllocations ([] { delete new int (1); }) == 2);
+    // Through a volatile pointer: clang may otherwise elide a new / delete pair (allowed since C++14), and does at -O2.
+    CHECK (countAllocations ([] { int* volatile p = new int (1); delete p; }) == 2);
     CHECK (countAllocations ([] { std::vector<float> v (100); }) == 2);
 }
 

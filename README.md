@@ -1,4 +1,4 @@
-# AutoRoomMatch
+# RoomMatch
 
 A reverb plugin (VST3, AU) and standalone app that sets itself from a room recording. Load an impulse response, or
 a voice recorded in a room. A small neural network sets every parameter of an efficient algorithmic reverb (a
@@ -43,7 +43,7 @@ You need:
 - optionally, [pluginval](https://github.com/Tracktion/pluginval/releases) 1.0.4 in `/Applications`.
 
 ```sh
-git clone <repo-url> AutoRoomMatch && cd AutoRoomMatch
+git clone <repo-url> RoomMatch && cd RoomMatch
 git submodule update --init --recursive
 tools/mac_check.sh          # builds, validates, writes check_report.txt
 ```

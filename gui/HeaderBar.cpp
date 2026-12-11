@@ -78,6 +78,13 @@ HeaderBar::HeaderBar() : accent (colours::fromIr)
         if (onEdit != nullptr)
             onEdit ("audition", static_cast<float> (index), Gesture::single);
     };
+    reset.setTooltip ("Return every control that comes from the match to it, on every page. Pre-delay, width, the cuts, "
+                      "mix and output are your own additions and stay.");
+    reset.setEnabled (false);
+    reset.onClick = [this] {
+        if (onResetToMatch != nullptr)
+            onResetToMatch();
+    };
     listen.setDot (colours::muted);
     listen.setTooltip ("Listen to the live input (someone speaking) and match its room as it plays.");
     listen.onClick = [this] {
@@ -89,7 +96,7 @@ HeaderBar::HeaderBar() : accent (colours::fromIr)
         if (onLearn != nullptr)
             onLearn();
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &tabs, &monitor, &audition, &listen, &learn, &meter })
+    for (auto* c : std::initializer_list<juce::Component*> { &tabs, &reset, &monitor, &audition, &listen, &learn, &meter })
         addAndMakeVisible (c);
 }
 
@@ -103,8 +110,10 @@ void HeaderBar::setModel (const ViewModel& m)
         monitor.setAccent (a);
         audition.setAccent (a);
         learn.setAccent (a);
+        reset.setAccent (a);
         repaint (wordmark);
     }
+    reset.setEnabled (m.editedFromMatch);
     monitor.setSelected (static_cast<int> (m.monitor));
     monitor.setItemEnabled (0, m.referencePlayable);
     audition.setSelected (static_cast<int> (m.audition));
@@ -141,6 +150,8 @@ void HeaderBar::resized()
     wordmark = r.removeFromLeft (118);
     r.removeFromLeft (2 * spacing);
     tabs.setBounds (r.removeFromLeft (juce::roundToInt (tabs.getIdealWidth())));
+    r.removeFromLeft (2 * spacing);
+    reset.setBounds (centred (r.removeFromLeft (juce::roundToInt (reset.getIdealWidth()))));
     r.removeFromLeft (2 * spacing);
 
     // From the right: Learn, the meter, Listen, Audition, Monitor. Listen takes what is left while it shows its text.

@@ -71,11 +71,11 @@ bool Matcher::canRead (const juce::File& f)
     return f.hasFileExtension ("wav;wave;aif;aiff;flac;ogg;mp3");
 }
 
-void Matcher::matchFile (const juce::File& file)
+void Matcher::matchFile (const juce::File& file, std::optional<conditioning::Kind> kind)
 {
     {
         const std::scoped_lock hold (lock);
-        pending = Job { file, {}, {} };
+        pending = Job { file, {}, {}, kind, ++requests };
     }
     working = true;
     notify();
@@ -85,7 +85,7 @@ void Matcher::matchAudio (conditioning::AudioFile audio, juce::String name)
 {
     {
         const std::scoped_lock hold (lock);
-        pending = Job { std::nullopt, std::move (audio), std::move (name) };
+        pending = Job { std::nullopt, std::move (audio), std::move (name), conditioning::Kind::recording, ++requests };
     }
     working = true;
     notify();
@@ -99,24 +99,36 @@ Matcher::Outcome Matcher::matchAudioNow (const conditioning::AudioFile& audio, c
         m.name = name;
         m.fileName = name;
         m.live = true;
-        return { workAudio (audio, std::move (m), true, false), {} };
+        auto guess = conditioning::Kind::recording;
+        Outcome o;
+        o.chosen = conditioning::Kind::recording;
+        o.match = workAudio (audio, std::move (m), conditioning::Kind::recording, false, guess);
+        o.guess = guess;
+        return o;
     }
     catch (const std::exception& e)
     {
-        return { std::nullopt, juce::String::fromUTF8 (e.what()) };
+        Outcome o;
+        o.error = juce::String::fromUTF8 (e.what());
+        o.chosen = o.guess = conditioning::Kind::recording;
+        return o;
     }
 }
 
-Matcher::Outcome Matcher::matchNow (const juce::File& file)
+Matcher::Outcome Matcher::matchNow (const juce::File& file, std::optional<conditioning::Kind> kind)
 {
+    Outcome o;
+    o.chosen = kind;
+    o.file = file;
     try
     {
-        return { work (file), {} };
+        o.match = work (file, kind, o.guess);
     }
     catch (const std::exception& e)
     {
-        return { std::nullopt, juce::String::fromUTF8 (e.what()) };
+        o.error = juce::String::fromUTF8 (e.what());
     }
+    return o;
 }
 
 void Matcher::run()
@@ -134,7 +146,9 @@ void Matcher::run()
             wait (-1);
             continue;
         }
-        auto outcome = job->file ? matchNow (*job->file) : matchAudioNow (job->audio, job->name);
+        auto outcome = job->file ? matchNow (*job->file, job->kind) : matchAudioNow (job->audio, job->name);
+        if (job->serial != requests.load())
+            continue;   // overtaken by a newer request while it ran: that one is waiting
         {
             const std::scoped_lock hold (lock);
             finished = std::move (outcome);
@@ -174,7 +188,7 @@ estimator::Estimator& Matcher::network()
     return *estimator;
 }
 
-Match Matcher::work (const juce::File& file)
+Match Matcher::work (const juce::File& file, std::optional<conditioning::Kind> chosen, conditioning::Kind& guess)
 {
     // Decode: the first two channels, the first minute.
     juce::AudioFormatManager formats;
@@ -198,17 +212,20 @@ Match Matcher::work (const juce::File& file)
     m.name = file.getFileNameWithoutExtension();
     m.fileName = file.getFileName();
     m.path = file.getFullPathName();
-    return workAudio (audio, std::move (m), false, reader->lengthInSamples > length);
+    return workAudio (audio, std::move (m), chosen, reader->lengthInSamples > length, guess);
 }
 
-Match Matcher::workAudio (const conditioning::AudioFile& audio, Match m, bool forceRecording, bool trimmed)
+Match Matcher::workAudio (const conditioning::AudioFile& audio, Match m, std::optional<conditioning::Kind> chosen,
+                          bool trimmed, conditioning::Kind& guess)
 {
     if (trimmed)
         m.notices.add ("Only the first minute of the file was used.");
     const auto x = conditioning::monoAt48k (audio, conditioning::Channel::left);
-    const auto kind = forceRecording ? conditioning::Kind::recording : conditioning::detect (x).kind;
-    if (kind == conditioning::Kind::silent)
+    // Live audio is always a recording, and is not guessed at; a file is guessed at even when its kind is chosen.
+    guess = m.live ? conditioning::Kind::recording : conditioning::detect (x).kind;
+    if (guess == conditioning::Kind::silent)
         throw problem (m.fileName + " is silent.");
+    const auto kind = chosen.value_or (guess);
     auto& net = network();
 
     if (kind == conditioning::Kind::impulseResponse)

@@ -59,11 +59,12 @@ public:
     EditFn onEdit;
     /** A double-click on a custom control (a decay band): the parameter returns to the match (its neutral value). */
     std::function<void (const juce::String& id)> onResetParameter;
-    /** The card's Fine-tune switch (impulse responses only) and its Reset button. */
+    /** The card's Fine-tune switch (impulse responses only) and the header's Reset to match button. */
     std::function<void (bool on)> onFineTuneChange;
     std::function<void()> onResetToMatch;
     std::function<void()> onMatchButton;          // the card's button: choose a file to match
     std::function<void (int index)> onExample;    // a built-in example room chosen from the card's menu
+    std::function<void (bool impulseResponse)> onMatchAsChange;   // the card's Match as switch, or its question's button
     std::function<void()> onListen;               // the Listen button: start or stop matching the live input
 
     void paint (juce::Graphics&) override;

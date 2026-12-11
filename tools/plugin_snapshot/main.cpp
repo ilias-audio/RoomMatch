@@ -388,6 +388,32 @@ int main (int argc, char** argv)
                                                  ranged->getValue());
     check (equal, "the saved state restores every control, the Fine-tune switch and the example");
 
+    // The built-in examples: the plugin opens on the meeting room; every one loads, with its Fine-tune set.
+    {
+        const auto names = roommatch::plugin::exampleNames();
+        bool all = names.size() == 6 && names[0] == "Meeting room" && processor.match().name == "Meeting room";
+        for (const auto& name : names)
+        {
+            const auto m = roommatch::plugin::loadExample (name);
+            all = all && m && m->impulseResponse && m->fineTuned && m->reference != nullptr && m->credit.isNotEmpty();
+            if (m)
+                std::printf ("     example %-18s mid decay: network %.2f s, fine-tuned %.2f s\n", name.toRawUTF8(),
+                             0.5 * (m->network.rt60[3] + m->network.rt60[4]),
+                             m->fineTuned ? 0.5 * (m->fineTuned->rt60[3] + m->fineTuned->rt60[4]) : 0.0);
+        }
+        check (all, "six built-in examples, the meeting room first, each with its reference and Fine-tune");
+        RoomMatchProcessor cathedral;
+        cathedral.setPlayConfigDetails (2, 2, 48000.0, 256);
+        cathedral.prepareToPlay (48000.0, 256);
+        cathedral.loadExample (names.indexOf ("Cathedral"));
+        std::unique_ptr<juce::AudioProcessorEditor> base (cathedral.createEditorAndMakeActive());
+        auto* editor = dynamic_cast<RoomMatchEditor*> (base.get());
+        editor->updateNow();
+        check (writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, scale), out.getChildFile ("14_example_cathedral.png")),
+               "14_example_cathedral.png");
+        cathedral.editorBeingDeleted (base.get());
+    }
+
     // Dropping files: an impulse response (the bundle's golden meeting room) and a voice recording (its golden
     // reverberant speech, three 4 s windows back to back) go through the matcher: conditioning, the network, and for
     // the impulse response the Fine-tune.
@@ -440,10 +466,25 @@ int main (int argc, char** argv)
                    "a session recalls the dropped file's knob sets exactly, without the network");
         }
 
+        // The voice dropped while Match as still says impulse response: matched so, and the card asks.
+        check (dropped.matchAsImpulseResponse(), "Match as follows the loaded impulse response");
+        const auto asIrOk = dropped.matchFileNow (voiceFile);
+        if (! asIrOk)
+            std::printf ("     %s\n", dropped.matchStatus().toRawUTF8());
+        std::printf ("     question: %s\n", dropped.kindQuestion().toRawUTF8());
+        check (asIrOk && dropped.match().impulseResponse && dropped.kindQuestion().isNotEmpty()
+                   && ! dropped.kindOfferedIsImpulseResponse(),
+               "a voice dropped as an impulse response is matched so, and the card offers speech");
+        if (asIrOk)
+            snap ("11a_voice_as_impulse_response.png");
+
+        // The question's answer: Match as reverberant speech, and the same file again.
+        dropped.setMatchAsImpulseResponse (false, false);
         const auto voiceOk = dropped.matchFileNow (voiceFile);
         if (! voiceOk)
             std::printf ("     %s\n", dropped.matchStatus().toRawUTF8());
-        check (voiceOk && ! dropped.match().impulseResponse && ! dropped.match().fineTuned.has_value(),
+        check (voiceOk && ! dropped.match().impulseResponse && ! dropped.match().fineTuned.has_value()
+                   && dropped.kindQuestion().isEmpty() && ! dropped.matchAsImpulseResponse(),
                "a dropped voice recording is matched from its speech windows");
         if (voiceOk)
         {
@@ -488,6 +529,20 @@ int main (int argc, char** argv)
             snap ("12_listening.png");
             dropped.setListening (false);
         }
+
+        // An impulse response dropped while Match as says reverberant speech: the card offers impulse response.
+        check (! dropped.matchAsImpulseResponse(), "Match as follows the loaded recording");
+        while (dropped.matching())
+            juce::Thread::sleep (10);   // Listen's last match, on the matcher's thread, first: one network at a time
+        const auto irAsSpeech = dropped.matchFileNow (irFile);
+        std::printf ("     impulse response as speech: %s; question: %s\n",
+                     irAsSpeech ? "matched" : dropped.matchStatus().toRawUTF8(), dropped.kindQuestion().toRawUTF8());
+        check (dropped.kindQuestion().isNotEmpty() && dropped.kindOfferedIsImpulseResponse(),
+               "an impulse response dropped as speech makes the card offer impulse response");
+        snap ("13_impulse_response_as_speech.png");
+        dropped.setMatchAsImpulseResponse (true, false);
+        check (dropped.matchFileNow (irFile) && dropped.match().impulseResponse && dropped.kindQuestion().isEmpty(),
+               "answering it matches the file as an impulse response");
     }
 
     std::printf ("%s\n", failures == 0 ? "all checks passed" : "CHECKS FAILED");

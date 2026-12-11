@@ -98,9 +98,9 @@ public:
 
 // ------------------------------------------------------------------------------------------- knob strip
 
-/** The engineer's 16 controls in five groups, plus the Direct-mode switch. Each knob shows its name, its value in
-    plain units (the model's parameter text) and, for controls that come from the match, a tick at the matched
-    position. The knobs are juce::Sliders whose component IDs are the parameter ids: the editor attaches them to the
+/** The engineer's 16 controls in five groups, plus the Direct-mode switch. Each knob shows its name, the value the
+    engine runs (the model's parameter text), a tooltip saying exactly what it does and, for controls that come from
+    the match, a tick at the matched position. A knob that does nothing in the current Direct mode is dimmed. The knobs are juce::Sliders whose component IDs are the parameter ids: the editor attaches them to the
     host parameters and marks them with the property "attached"; an unattached slider (the snapshot tool) takes its
     range and value from the model instead. */
 class KnobStrip final : public juce::Component
@@ -130,6 +130,7 @@ private:
     {
         juce::String id, label, value;
         std::unique_ptr<juce::Slider> slider;
+        bool active = true;     // false: it does nothing in the current Direct mode, drawn dimmed
     };
     struct Group
     {

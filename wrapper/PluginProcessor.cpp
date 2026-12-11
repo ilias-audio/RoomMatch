@@ -310,20 +310,48 @@ void RoomMatchProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     outPeak.store (toDb (outPeakHold), std::memory_order_relaxed);
 }
 
+namespace
+{
+roommatch::conditioning::Kind kindOf (bool impulseResponse)
+{
+    return impulseResponse ? roommatch::conditioning::Kind::impulseResponse : roommatch::conditioning::Kind::recording;
+}
+} // namespace
+
 void RoomMatchProcessor::matchFile (const juce::File& file)
 {
     listening = false;           // a file replaces the live match; a live match still running is then dropped
     liveMatchPending = false;
-    status = "Matching " + file.getFileName() + juce::String::fromUTF8 ("\xe2\x80\xa6");
+    lastFile = file;
+    question = {};
+    status = "Matching " + file.getFileName() + (asImpulseResponse ? " as an impulse response" : " as reverberant speech")
+             + juce::String::fromUTF8 ("\xe2\x80\xa6");
     ++version;
-    matcher.matchFile (file);
+    matcher.matchFile (file, kindOf (asImpulseResponse));
 }
 
 bool RoomMatchProcessor::matchFileNow (const juce::File& file)
 {
-    const auto outcome = matcher.matchNow (file);
+    listening = false;           // as matchFile: a file replaces the live match
+    liveMatchPending = false;
+    lastFile = file;
+    question = {};
+    const auto outcome = matcher.matchNow (file, kindOf (asImpulseResponse));
     matched (outcome);
     return outcome.match.has_value();
+}
+
+void RoomMatchProcessor::setMatchAsImpulseResponse (bool impulseResponse, bool matchAgain)
+{
+    if (listening && impulseResponse)
+        return;   // Listen always matches as speech
+    asImpulseResponse = impulseResponse;
+    question = {};
+    ++version;
+    const auto loaded = current.path.isNotEmpty() && current.path == lastFile.getFullPathName()
+                        && current.impulseResponse == impulseResponse;
+    if (matchAgain && ! listening && lastFile.existsAsFile() && ! loaded)
+        matchFile (lastFile);
 }
 
 void RoomMatchProcessor::loadExample (int index)
@@ -336,6 +364,8 @@ void RoomMatchProcessor::loadExample (int index)
         listening = false;
         liveMatchPending = false;
         status = {};
+        question = {};
+        lastFile = juce::File();
         setMatch (std::move (*m));
         ++version;
     }
@@ -356,6 +386,17 @@ void RoomMatchProcessor::matched (const roommatch::plugin::Matcher::Outcome& out
         return;
     }
     status = outcome.error;
+    question = {};
+    using roommatch::conditioning::Kind;
+    if (outcome.chosen && outcome.guess != Kind::silent && *outcome.chosen != outcome.guess)
+    {
+        offerImpulseResponse = outcome.guess == Kind::impulseResponse;
+        question = offerImpulseResponse
+                       ? "This looks like an impulse response (one peak, then only decay), not reverberant speech. "
+                         "Match it as an impulse response instead?"
+                       : "This sounds like reverberant speech (its level keeps climbing back as words start), "
+                         "not an impulse response. Match it as speech instead?";
+    }
     if (outcome.match)
         setMatch (*outcome.match);
     ++version;
@@ -367,6 +408,7 @@ void RoomMatchProcessor::setMatch (roommatch::plugin::Match m)
         const juce::ScopedLock hold (engineLock);
         current = std::move (m);
         fineTune = true;
+        asImpulseResponse = current.impulseResponse;
         ++matchSerial;
     }
     publishRecording();
@@ -410,11 +452,14 @@ void RoomMatchProcessor::setListening (bool on)
         capturedRate = hostRate.load() > 0.0 ? hostRate.load() : 48000.0;
         launchedAt = 0;
         status = "Listening: talk, or play a recording on this track";
+        question = {};
+        asImpulseResponse = false;       // Listen always matches as speech
         listening = true;
     }
     else
     {
         listening = false;
+        asImpulseResponse = current.impulseResponse;
         timerCallback();                 // collect what is left
         if (static_cast<double> (captured.size()) >= 2.0 * capturedRate && captured.size() > launchedAt)
             launchListenMatch();         // the final match on everything heard
@@ -537,6 +582,7 @@ void RoomMatchProcessor::setStateInformation (const void* data, int size)
             }
             catch (const std::exception&) {}   // a damaged session keeps the current match
         }
+        asImpulseResponse = current.impulseResponse;
         ++matchSerial;
         ++version;
     }

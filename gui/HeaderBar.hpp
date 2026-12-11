@@ -23,8 +23,8 @@ private:
     float shownDb = -1000.0f;
 };
 
-/** The header, one row: the wordmark, the page tabs, Monitor (what you hear), Audition (what feeds the reverb), the
-    Listen button, the output meter and the Learn button. Message thread only. */
+/** The header, one row: the wordmark, the page tabs, Reset to match, Monitor (what you hear), Audition (what feeds
+    the reverb), the Listen button, the output meter and the Learn button. Message thread only. */
 class HeaderBar final : public juce::Component
 {
 public:
@@ -37,7 +37,7 @@ public:
 
     std::function<void (Page)> onPage;
     EditFn onEdit;                         // ("monitor", 0..2) and ("audition", 0..3), Gesture::single
-    std::function<void()> onListen, onLearn;
+    std::function<void()> onListen, onLearn, onResetToMatch;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -46,6 +46,7 @@ private:
     SegmentedControl tabs { { "Room", "Engine", "Analysis" }, SegmentedControl::Style::tabs };
     SegmentedControl monitor { { "Reference", "Match", "Dry" } };
     SegmentedControl audition { { "Input", "Voice", "Drums", "Clicks" } };
+    PillButton reset { "Reset to match", PillButton::Style::secondary };
     PillButton listen { "Listen", PillButton::Style::secondary };
     PillButton learn { "Learn", PillButton::Style::secondary };
     PeakMeter meter;

@@ -5,7 +5,17 @@ juce_add_binary_data(roommatch_examples
     NAMESPACE RoomMatchExamples
     SOURCES
         ${PROJECT_SOURCE_DIR}/assets/examples/meeting-room.json
-        ${PROJECT_SOURCE_DIR}/assets/examples/meeting-room.f32)
+        ${PROJECT_SOURCE_DIR}/assets/examples/meeting-room.f32
+        ${PROJECT_SOURCE_DIR}/assets/examples/office.json
+        ${PROJECT_SOURCE_DIR}/assets/examples/office.f32
+        ${PROJECT_SOURCE_DIR}/assets/examples/theatre.json
+        ${PROJECT_SOURCE_DIR}/assets/examples/theatre.f32
+        ${PROJECT_SOURCE_DIR}/assets/examples/studio.json
+        ${PROJECT_SOURCE_DIR}/assets/examples/studio.f32
+        ${PROJECT_SOURCE_DIR}/assets/examples/concert-hall.json
+        ${PROJECT_SOURCE_DIR}/assets/examples/concert-hall.f32
+        ${PROJECT_SOURCE_DIR}/assets/examples/cathedral.json
+        ${PROJECT_SOURCE_DIR}/assets/examples/cathedral.f32)
 set_target_properties(roommatch_examples PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Dry sources to audition the reverb without an input (Audition: Voice, Drums); credits in assets/audition/CREDITS.md.
 juce_add_binary_data(roommatch_audition

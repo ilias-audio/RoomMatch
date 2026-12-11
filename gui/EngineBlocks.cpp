@@ -74,10 +74,11 @@ juce::String signedDb (float db, int decimals = 1)
 void drawKnobLabels (juce::Graphics& g, const juce::Slider& s, const juce::String& label)
 {
     const auto b = s.getBounds();
-    g.setColour (colours::muted);
+    const auto active = static_cast<bool> (s.getProperties().getWithDefault ("active", true));
+    g.setColour (active ? colours::muted : colours::faint);
     g.setFont (font (12.0f));
     g.drawText (label, b.withY (b.getY() - 17).withHeight (16).expanded (16, 0), juce::Justification::centred);
-    g.setColour (colours::ink);
+    g.setColour (active ? colours::ink : colours::faint);
     g.setFont (font (13.0f, Weight::semibold));
     g.drawText (s.getProperties()["text"].toString(), b.withY (b.getBottom() + 1).withHeight (18).expanded (16, 0),
                 juce::Justification::centred);
@@ -130,6 +131,8 @@ bool updateSlider (juce::Slider& s, const ViewModel& m)
     };
     const auto neutral = juce::jlimit (0.0, 1.0, s.valueToProportionOfLength (static_cast<double> (p->neutral)));
     setProperty ("text", p->text);
+    setProperty ("tip", p->tooltip);
+    setProperty ("active", p->active);
     setProperty ("accent", accentFor (m).toString());
     setProperty ("origin", neutral);
     if (p->fromMatch)
@@ -141,7 +144,8 @@ bool updateSlider (juce::Slider& s, const ViewModel& m)
     }
     if (changed)
     {
-        s.setTooltip (p->name);
+        s.setTooltip (p->tooltip.isNotEmpty() ? p->tooltip : p->name);
+        s.setAlpha (p->active ? 1.0f : 0.35f);
         s.setDoubleClickReturnValue (true, static_cast<double> (p->neutral));
         s.repaint();
     }
@@ -649,8 +653,10 @@ void DelayLinesBlock::mouseDoubleClick (const juce::MouseEvent& e)
 // ------------------------------------------------------------------------------------------- matrix
 
 MatrixBlock::MatrixBlock()
-    : Block ("Mixing matrix", juce::String::fromUTF8 ("At 0\xc2\xb0 each line feeds only itself and rings like a metal tube; "
-                                                     "at 45\xc2\xb0 every line feeds every other and the tail turns smooth and dense."))
+    : Block ("Mixing matrix", juce::String::fromUTF8 ("Three angles, each mixing pairs of lines (0\xc2\xb0 apart, 45\xc2\xb0 an equal split, "
+                                                     "90\xc2\xb0 a swap), multiply into this matrix. All at 0\xc2\xb0: each line feeds only "
+                                                     "itself and rings like a metal tube; all at 45\xc2\xb0: every line feeds every other "
+                                                     "and the tail turns smooth and dense."))
 {
     for (size_t a = 0; a < knobs.size(); ++a)
     {

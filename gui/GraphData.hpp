@@ -29,9 +29,12 @@ void fillEngine (ViewModel&, const fdnb::Params& effective, const fdnb::Params& 
 /** A control's host value as text in its own units (what the host displays): "x1.25", "+2.0 dB", "120 ms", "Off". */
 juce::String formatControl (const juce::String& id, double hostValue);
 
-/** Every continuous control into `m.params`, with the most useful reading as its text: the per-band decays and the
-    Decay macro in seconds, the delay lines in ms, the mixing angles in degrees and the early reflections' timing in
-    ms, all as the engine runs them (`effective`); the rest as formatControl gives them. The plugin's switches
-    (Direct mode, Monitor, Audition) are added by the caller. */
-void fillParams (ViewModel& m, const fdnb::Controls&, const fdnb::Params& effective);
+/** Every continuous control into `m.params`. Its text is the value the engine runs (`effective`), not the trim on
+    the match: decays in seconds, levels in dB, Size as its factor, Diffusion as how evenly the matrix mixes, Low and
+    High as the tone EQ's end bands, the lines' gains as the network's signed gains, angles in degrees. Pre-delay,
+    width, the cuts, mix and output read as themselves. Its tooltip says what it does exactly, its matched value
+    (`atMatch`) and the change on it. Direct, Early and Late read `m.partLevels`, from the last render (their trims
+    until there is one).
+    Also sets `m.editedFromMatch`. The plugin's switches (Direct mode, Monitor, Audition) are added by the caller. */
+void fillParams (ViewModel& m, const fdnb::Controls&, const fdnb::Params& effective, const fdnb::Params& atMatch);
 } // namespace roommatch::ui

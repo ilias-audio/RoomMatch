@@ -9,9 +9,10 @@ endif()
 
 project(AutoRoomMatch VERSION 0.2.0 LANGUAGES C CXX)
 
-# The one rename point: hosts, bundles, the bundle id and the settings file all derive from it.
-set(PRODUCT_NAME "AutoRoomMatch" CACHE STRING "Product name shown in hosts")
-string(TOLOWER "${PRODUCT_NAME}" PRODUCT_ID)
+# The one rename point: hosts, bundles and the Standalone's settings file derive from it. The bundle id keeps the
+# first name, as the AU/VST3 codes do, so that sessions saved before the rename still find the plugin.
+set(PRODUCT_NAME "RoomMatch" CACHE STRING "Product name shown in hosts")
+set(PRODUCT_ID "autoroommatch")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +39,7 @@ endif()
 if(RM_BUILD_UI_SNAPSHOT)
     add_subdirectory(tools/ui_snapshot)
     add_subdirectory(tools/plugin_snapshot)
+    add_subdirectory(tools/match_check)
 endif()
 
 if(RM_BUILD_TESTS)

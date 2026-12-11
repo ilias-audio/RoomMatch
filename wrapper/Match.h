@@ -41,7 +41,8 @@ std::vector<float> envelopeDb (const std::vector<double>& x);
 fdnb::Params paramsFromJson (const nlohmann::json& params, double edgeHz);
 nlohmann::json paramsToJson (const fdnb::Params&);
 
-/** The built-in examples: pre-matched rooms embedded in the binary (credits in assets/examples/CREDITS.md). */
+/** The built-in examples: pre-matched rooms embedded in the binary (credits in assets/examples/CREDITS.md), with any
+    notices their match had. */
 juce::StringArray exampleNames();
 std::optional<Match> loadExample (const juce::String& name);
 } // namespace roommatch::plugin
