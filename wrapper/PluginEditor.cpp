@@ -260,6 +260,7 @@ void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
     model.edcReferenceDb = g.edcReferenceDb;
     model.edcMatchDb = g.edcMatchDb;
     model.noiseFloorSec = g.noiseFloorSec;
+    model.bandDecay = g.bandDecay;
     model.reliefFrames = g.reliefFrames;
     model.reliefBins = g.reliefBins;
     model.reliefSeconds = g.reliefSeconds;
@@ -269,6 +270,8 @@ void RoomMatchEditor::showGraphs (const plugin::GraphWorker::Result& r)
     model.spectrumFrequencyHz = g.spectrumFrequencyHz;
     model.spectrumReferenceDb = g.spectrumReferenceDb;
     model.spectrumMatchDb = g.spectrumMatchDb;
+    model.toneVsReferenceDb = g.toneVsReferenceDb;
+    model.toneForReferenceDb = g.toneForReferenceDb;
     model.numbers = g.numbers;
     model.irWave = g.irWave;
     model.irReferenceWave = g.irReferenceWave;

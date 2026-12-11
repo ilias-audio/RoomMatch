@@ -106,4 +106,9 @@ if(APPLE)
         endif()
     endforeach()
 endif()
-juce_enable_copy_plugin_step(RoomMatchPlugin)
+# Off for a side build that must not replace the installed plugin (same codes and bundle id): configure with
+# -DRM_COPY_PLUGIN_AFTER_BUILD=OFF.
+option(RM_COPY_PLUGIN_AFTER_BUILD "Copy the VST3 and AU into ~/Library/Audio/Plug-Ins after each build" ON)
+if(RM_COPY_PLUGIN_AFTER_BUILD)
+    juce_enable_copy_plugin_step(RoomMatchPlugin)
+endif()

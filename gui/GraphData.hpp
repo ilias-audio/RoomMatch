@@ -18,9 +18,10 @@ struct ReferenceAnalysis;
 std::shared_ptr<const ReferenceAnalysis> analyseReference (const std::vector<double>& reference, double isoScale);
 
 /** Fills the view model's graphs and numbers from a matched reverb's response (48 kHz, unit energy, the reference's
-    length) and the reference's analysis, if there is one (a voice recording has no reference: its curves are then
-    NaN or empty). The reference's relief stops at its noise floor. */
-void fillGraphs (ViewModel&, const ReferenceAnalysis*, const std::vector<double>& match, double isoScale);
+    length), rendered from `rendered`, and the reference's analysis, if there is one (a voice recording has no
+    reference: its curves are then NaN or empty). The reference's relief stops at its noise floor. */
+void fillGraphs (ViewModel&, const ReferenceAnalysis*, const std::vector<double>& match, double isoScale,
+                 const fdnb::Params& rendered);
 
 /** The Engine page's data: the reverb the engine runs (`effective`, after every control) against the knob set the
     controls act on (`atMatch`). `extraPredelayMs`: the Pre-delay control, which acts outside the model. */

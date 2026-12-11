@@ -172,7 +172,7 @@ void insideTheReverb (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour 
     const auto tag = [&] (const juce::String& text, float centreX) {
         const auto w = textWidth (font (11.5f), text) + 10.0f;
         const auto box = juce::Rectangle<float> (centreX - w / 2.0f, loopY - 7.0f, w, 14.0f);
-        g.setColour (colours::panel);
+        g.setColour (colours::screen);
         g.fillRect (box);
         label (g, text, box, juce::Justification::centred);
     };
@@ -256,8 +256,7 @@ void drawLearnSketch (juce::Graphics& g, int step, juce::Rectangle<float> area, 
 {
     if (area.getHeight() < 40.0f)
         return;
-    g.setColour (colours::background.withAlpha (0.55f));
-    g.fillRoundedRectangle (area, 6.0f);
+    paintScreen (g, area, 4.0f);
     switch (step)
     {
         case 0: impulseResponse (g, area, accent); break;

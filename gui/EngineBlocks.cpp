@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "Controls.hpp"
 #include "Theme.hpp"
 
 namespace roommatch::ui::engine
@@ -12,6 +13,7 @@ namespace
 {
 constexpr float pad = 12.0f;            // a block's inner margin, px
 constexpr float titleHeight = 22.0f;
+constexpr float headerGap = 8.0f;       // between the title row and the content
 constexpr int numLines = 8, numBands = 9;
 
 juce::Font captionFont() { return font (12.5f); }
@@ -32,7 +34,7 @@ juce::Colour divergingColour (float v)
 {
     static const juce::Colour negative { 0xff4f8fe6 }, positive { 0xffe8875b };
     const auto t = juce::jlimit (-1.0f, 1.0f, v);
-    const auto zero = colours::background.brighter (0.15f);
+    const auto zero = lift (colours::screen, 0.12f);
     return t >= 0.0f ? zero.interpolatedWith (positive, std::pow (t, 0.75f))
                      : zero.interpolatedWith (negative, std::pow (-t, 0.75f));
 }
@@ -70,18 +72,24 @@ juce::String signedDb (float db, int decimals = 1)
     return (db > 0.0f ? "+" : juce::String::fromUTF8 ("\xe2\x88\x92")) + juce::String (std::abs (db), decimals) + " dB";
 }
 
-/** A knob's name above it and its reading (the slider's "text" property) below it. */
+/** A knob's name above it and its reading (the slider's "text" property) on a small display below it, lit in the
+    accent while the knob is touched. */
 void drawKnobLabels (juce::Graphics& g, const juce::Slider& s, const juce::String& label)
 {
     const auto b = s.getBounds();
-    const auto active = static_cast<bool> (s.getProperties().getWithDefault ("active", true));
-    g.setColour (active ? colours::muted : colours::faint);
-    g.setFont (font (12.0f));
+    const auto& props = s.getProperties();
+    const auto active = static_cast<bool> (props.getWithDefault ("active", true));
+    const auto hot = active && s.isMouseOverOrDragging();
+    const auto accent = juce::Colour::fromString (props.getWithDefault ("accent", colours::fromIr.toString()).toString());
+    g.setColour (! active ? colours::faint : hot ? colours::ink : colours::muted);
+    g.setFont (font (12.0f, Weight::semibold));
     g.drawText (label, b.withY (b.getY() - 17).withHeight (16).expanded (16, 0), juce::Justification::centred);
-    g.setColour (active ? colours::ink : colours::faint);
-    g.setFont (font (13.0f, Weight::semibold));
-    g.drawText (s.getProperties()["text"].toString(), b.withY (b.getBottom() + 1).withHeight (18).expanded (16, 0),
-                juce::Justification::centred);
+    const auto w = juce::jmax (48.0f, static_cast<float> (b.getWidth()) + 12.0f);
+    const auto readout = juce::Rectangle<float> (static_cast<float> (b.getCentreX()) - w / 2.0f, static_cast<float> (b.getBottom() + 2), w, 18.0f);
+    paintTray (g, readout, 3.0f);
+    g.setColour (! active ? colours::faint : hot ? accent : colours::ink);
+    g.setFont (font (12.5f, Weight::semibold));
+    g.drawText (props["text"].toString(), readout.reduced (2.0f, 0.0f), juce::Justification::centred, true);
 }
 
 } // namespace
@@ -90,7 +98,7 @@ void drawKnobLabels (juce::Graphics& g, const juce::Slider& s, const juce::Strin
 
 std::unique_ptr<juce::Slider> makeKnob (const juce::String& parameterId)
 {
-    auto s = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox);
+    std::unique_ptr<juce::Slider> s = std::make_unique<ui::Knob>();
     s->setComponentID (parameterId);     // the editor attaches every slider whose ID is a parameter id
     return s;
 }
@@ -158,33 +166,35 @@ void PillLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int, int width
     const auto bounds = s.getLocalBounds().toFloat().reduced (0.5f);
     const auto& props = s.getProperties();
     const auto accent = juce::Colour::fromString (props.getWithDefault ("accent", colours::fromIr.toString()).toString());
-    const auto radius = bounds.getHeight() / 2.0f;
+    constexpr float radius = 3.0f;
     const auto active = s.isMouseOverOrDragging();
     const auto origin = static_cast<float> (static_cast<double> (props.getWithDefault ("match", props.getWithDefault ("origin", 0.0))));
     const auto matchX = static_cast<float> (x) + origin * static_cast<float> (width);
 
-    juce::Path pill;
-    pill.addRoundedRectangle (bounds, radius);
-    g.setColour (colours::background);
-    g.fillPath (pill);
+    paintTray (g, bounds, radius);
     {
-        // Filled from the match to the value, so an edited gain stands out.
+        // Lit from the match to the value, so an edited gain stands out.
         juce::Graphics::ScopedSaveState save (g);
-        g.reduceClipRegion (pill);
+        juce::Path inside;
+        inside.addRoundedRectangle (bounds.reduced (1.0f), radius - 0.5f);
+        g.reduceClipRegion (inside);
         const auto a = juce::jmin (matchX, sliderPos), b = juce::jmax (matchX, sliderPos);
-        g.setColour (accent.withAlpha (active ? 0.6f : 0.42f));
+        g.setColour (accent.withAlpha (active ? 0.62f : 0.45f));
         g.fillRect (juce::Rectangle<float> (a, bounds.getY(), b - a, bounds.getHeight()));
     }
-    g.setColour (active ? colours::muted : colours::gridStrong);
-    g.strokePath (pill, juce::PathStrokeType (1.0f));
+    if (active)
+    {
+        g.setColour (accent.withAlpha (0.7f));
+        g.drawRoundedRectangle (bounds, radius, 1.0f);
+    }
     if (props.contains ("match"))
     {
         g.setColour (colours::muted);
-        g.fillRect (juce::Rectangle<float> (matchX - 0.75f, bounds.getY(), 1.5f, 4.0f));
-        g.fillRect (juce::Rectangle<float> (matchX - 0.75f, bounds.getBottom() - 4.0f, 1.5f, 4.0f));
+        g.fillRect (juce::Rectangle<float> (matchX - 0.75f, bounds.getY() + 1.0f, 1.5f, 3.5f));
+        g.fillRect (juce::Rectangle<float> (matchX - 0.75f, bounds.getBottom() - 4.5f, 1.5f, 3.5f));
     }
     g.setColour (colours::ink);
-    g.setFont (font (juce::jmin (12.0f, bounds.getHeight() - 5.0f)));
+    g.setFont (font (juce::jmin (12.5f, bounds.getHeight() - 5.0f), Weight::semibold));
     g.drawText (props["text"].toString(), bounds, juce::Justification::centred);
 }
 
@@ -195,15 +205,16 @@ Block::Block (juce::String t, juce::String c) : accent (colours::fromIr), title 
     setOpaque (false);
 }
 
-int Block::headerHeight (int width) const
+int Block::headerHeight (int) const
 {
-    if (width != headerWidth)
-    {
-        const auto captionHeight = makeLayout (caption, captionFont(), colours::muted, static_cast<float> (width) - 2.0f * pad).getHeight();
-        headerHeightAtWidth = juce::roundToInt (8.0f + titleHeight + captionHeight + 10.0f);
-        headerWidth = width;
-    }
-    return headerHeightAtWidth;
+    return juce::roundToInt (10.0f + titleHeight + headerGap);
+}
+
+juce::String Block::getTooltip()
+{
+    if (titleArea.expanded (pad, 6.0f).contains (getMouseXYRelative().toFloat()))
+        return title + ": " + caption;
+    return juce::SettableTooltipClient::getTooltip();
 }
 
 void Block::setModel (const ViewModel* m)
@@ -224,25 +235,19 @@ void Block::setModel (const ViewModel* m)
 void Block::resized()
 {
     auto inner = getLocalBounds().toFloat().reduced (pad, 0.0f);
-    inner.removeFromTop (8.0f);
-    titleArea = inner.removeFromTop (titleHeight);
-    captionLayout = makeLayout (caption, captionFont(), colours::muted, inner.getWidth());
-    captionArea = inner.removeFromTop (captionLayout.getHeight());
     inner.removeFromTop (10.0f);
+    titleArea = inner.removeFromTop (titleHeight);
+    inner.removeFromTop (headerGap);
     inner.removeFromBottom (10.0f);
     layout (inner.toNearestInt());
 }
 
 void Block::paint (juce::Graphics& g)
 {
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
-    const auto titleFont = font (15.0f, Weight::semibold);
-    g.setColour (colours::ink);
-    g.setFont (titleFont);
-    g.drawText (title, titleArea, juce::Justification::centredLeft);
-    paintTitleRow (g, titleArea.withTrimmedLeft (textWidth (titleFont, title) + 16.0f));
-    captionLayout.draw (g, captionArea);
+    paintModule (g, getLocalBounds().toFloat().withTrimmedBottom (1.0f));
+    const auto titleText = title.toUpperCase();
+    const auto right = paintSectionTitle (g, titleText, titleArea, colours::ink.withAlpha (0.86f), false, 12.5f);
+    paintTitleRow (g, titleArea.withLeft (right + 16.0f));
     if (model != nullptr)
         paintContent (g);
 }
@@ -308,7 +313,14 @@ void KnobBlock::layout (juce::Rectangle<int> r)
         return juce::jmin (cellW - 14.0f, rowRoom, 52.0f);
     };
     // One row, or two when the block is tall enough for clearly bigger knobs.
-    const auto columns = n == 4 && knobFor (2, 2) > knobFor (4, 1) + 6.0f ? 2 : juce::jmax (1, n);
+    auto columns = n == 4 && knobFor (2, 2) > knobFor (4, 1) + 6.0f ? 2 : juce::jmax (1, n);
+    if (columns == 2 && extra != nullptr && infoSpace > 0.0f)
+    {
+        // Two rows only if the drawing under the text still fits; it explains more than bigger knobs do.
+        const auto twoRows = 2.0f * (above + juce::jlimit (30.0f, 52.0f, knobFor (2, 2)) + below) + 6.0f + infoHeight (area.getWidth()) + 12.0f;
+        if (area.getHeight() - twoRows < 72.0f)
+            columns = n;
+    }
     const auto rows = (n + columns - 1) / columns;
     const auto knob = juce::jlimit (30.0f, 52.0f, knobFor (columns, rows));
     const auto cellW = area.getWidth() / static_cast<float> (columns);
@@ -462,18 +474,20 @@ void DelayLinesBlock::paintTitleRow (juce::Graphics& g, juce::Rectangle<float> r
 void DelayLinesBlock::paintContent (juce::Graphics& g)
 {
     const auto bandFont = font (10.5f);
-    const auto headFont = font (11.5f, Weight::semibold);
+    const auto headFont = labelFont (10.5f);
 
     // Column heads.
+    const auto lossW = static_cast<float> (numBands) * cellW;
+    // The lines' lengths and losses sit on a display; the gains are keys either side of it.
+    paintScreen (g, juce::Rectangle<float> (trackX - 10.0f, rowsArea.getY() - 2.0f, lossX + lossW + 8.0f - (trackX - 10.0f),
+                                            axisArea.getBottom() + 3.0f - (rowsArea.getY() - 2.0f)));
     g.setFont (headFont);
     g.setColour (colours::muted);
     const auto headRow = headerArea.withTrimmedTop (14.0f);
-    g.drawText ("Input", juce::Rectangle<float> (inX, headRow.getY(), pillW, 16.0f), juce::Justification::centred);
-    g.drawText ("Output", juce::Rectangle<float> (outX, headRow.getY(), pillW, 16.0f), juce::Justification::centred);
-    g.drawText (trackW > 140.0f ? "Length: drag a bar" : "Length", juce::Rectangle<float> (trackX, headRow.getY(), trackW, 16.0f),
-                juce::Justification::centredLeft);
-    const auto lossW = static_cast<float> (numBands) * cellW;
-    g.drawText ("Lost per trip (dB)", juce::Rectangle<float> (lossX, headerArea.getY() - 2.0f, lossW, 15.0f), juce::Justification::centred);
+    g.drawText ("INPUT", juce::Rectangle<float> (inX, headRow.getY(), pillW, 16.0f), juce::Justification::centred);
+    g.drawText ("OUTPUT", juce::Rectangle<float> (outX, headRow.getY(), pillW, 16.0f), juce::Justification::centred);
+    g.drawText ("LENGTH", juce::Rectangle<float> (trackX, headRow.getY(), trackW, 16.0f), juce::Justification::centredLeft);
+    g.drawText ("LOSS PER TRIP, dB", juce::Rectangle<float> (lossX, headerArea.getY() - 2.0f, lossW, 15.0f), juce::Justification::centred);
     g.setFont (bandFont);
     for (int k = 0; k < numBands; ++k)
     {
@@ -515,15 +529,21 @@ void DelayLinesBlock::paintContent (juce::Graphics& g)
         // The line as a bar on the shared axis, with the match's tick.
         const auto hot = i == hoverLine || i == dragLine;
         const auto track = juce::Rectangle<float> (trackX, cy - barH / 2.0f, trackW, barH);
-        g.setColour (colours::background.withAlpha (0.7f));
-        g.fillRoundedRectangle (track, 3.0f);
+        g.setColour (juce::Colour (0xff15191d));
+        g.fillRoundedRectangle (track, 2.0f);
         const auto end = msToX (shown.delayMs[ui]);
         const auto bar = track.withRight (juce::jmax (trackX + 3.0f, end));
-        g.setColour (accent.withAlpha (hot ? 0.95f : 0.72f));
-        g.fillRoundedRectangle (bar, 3.0f);
+        if (hot)
+        {
+            g.setColour (accent.withAlpha (0.2f));
+            g.fillRoundedRectangle (bar.expanded (3.0f), 4.0f);
+        }
+        g.setGradientFill (juce::ColourGradient (accent.withAlpha (hot ? 0.75f : 0.45f), bar.getX(), 0.0f, accent.withAlpha (hot ? 1.0f : 0.85f),
+                                                 bar.getRight(), 0.0f, false));
+        g.fillRoundedRectangle (bar, 2.0f);
         if (hot)     // a handle at the end of the bar while it is under the mouse
         {
-            g.setColour (accent.brighter (0.4f));
+            g.setColour (lift (accent, 0.4f));
             g.fillRoundedRectangle (juce::Rectangle<float> (bar.getRight() - 2.5f, cy - barH / 2.0f - 3.0f, 5.0f, barH + 6.0f), 2.0f);
         }
         const auto matchX = msToX (shown.delayMsAtMatch[ui]);
@@ -543,7 +563,7 @@ void DelayLinesBlock::paintContent (juce::Graphics& g)
             g.fillRoundedRectangle (cell, 2.0f);
             if (cellW >= 19.0f && cellH >= 14.0f)
             {
-                g.setColour (lossPosition (db) > 0.55f ? colours::background : colours::ink);
+                g.setColour (lossPosition (db) > 0.55f ? colours::screen : colours::ink);
                 g.setFont (font (juce::jmin (11.0f, cellH - 3.0f)));
                 g.drawText (db < 9.95f ? juce::String (db, 1) : juce::String (juce::roundToInt (db)), cell, juce::Justification::centred);
             }
@@ -554,17 +574,11 @@ void DelayLinesBlock::paintContent (juce::Graphics& g)
     const auto footFont = font (12.0f);
     const auto times = juce::String::fromUTF8 ("\xc3\x97");
     const auto dot = juce::String::fromUTF8 ("   \xc2\xb7   ");
-    const auto about = "Modal density " + juce::String (100.0f * shown.modesPerHz, 1) + " modes per 100 Hz (more modes, a smoother tail)"
-                       + dot + "Size " + times + juce::String (shown.size, 2) + " on every line";
-    const juce::String hint ("Double-click a bar to return it to the match");
+    const auto about = "Modal density " + juce::String (100.0f * shown.modesPerHz, 1) + " modes / 100 Hz" + dot + "Size " + times
+                       + juce::String (shown.size, 2) + " on every line";
     g.setFont (footFont);
     g.setColour (colours::muted);
     g.drawText (about, footerArea, juce::Justification::centredLeft, true);
-    if (textWidth (footFont, about) + textWidth (footFont, hint) + 30.0f < footerArea.getWidth())
-    {
-        g.setColour (colours::faint);
-        g.drawText (hint, footerArea, juce::Justification::centredRight, false);
-    }
 }
 
 void DelayLinesBlock::mouseMove (const juce::MouseEvent& e)
@@ -689,10 +703,10 @@ bool MatrixBlock::update()
 
 void MatrixBlock::layout (juce::Rectangle<int> r)
 {
-    auto area = r.toFloat();
-    const auto side = juce::jmin (area.getHeight(), juce::jlimit (96.0f, 180.0f, area.getWidth() * 0.47f));
+    auto area = r.toFloat().reduced (4.0f, 0.0f).withTrimmedTop (4.0f);
+    const auto side = juce::jmin (area.getHeight() - 4.0f, juce::jlimit (96.0f, 180.0f, area.getWidth() * 0.47f));
     heatArea = area.removeFromLeft (side).withHeight (side);
-    area.removeFromLeft (14.0f);
+    area.removeFromLeft (18.0f);
     const auto cellW = area.getWidth() / 3.0f;
     const auto knob = juce::jlimit (30.0f, 48.0f, juce::jmin (cellW - 10.0f, area.getHeight() - 17.0f - 20.0f - 40.0f));
     for (size_t i = 0; i < knobs.size(); ++i)
@@ -705,6 +719,7 @@ void MatrixBlock::layout (juce::Rectangle<int> r)
 
 void MatrixBlock::paintContent (juce::Graphics& g)
 {
+    paintScreen (g, heatArea.expanded (4.0f), 3.0f);
     const auto cell = heatArea.getWidth() / 8.0f;
     for (size_t i = 0; i < 8; ++i)
         for (size_t j = 0; j < 8; ++j)
@@ -770,7 +785,7 @@ bool ToneBlock::update()
 
 void ToneBlock::layout (juce::Rectangle<int> r)
 {
-    plot = r.toFloat().withTrimmedLeft (30.0f).withTrimmedBottom (16.0f).withTrimmedTop (4.0f);
+    plot = r.toFloat().withTrimmedLeft (34.0f).withTrimmedBottom (20.0f).withTrimmedTop (8.0f).withTrimmedRight (6.0f);
 }
 
 juce::Point<float> ToneBlock::pointFor (int band, float db) const
@@ -790,8 +805,7 @@ int ToneBlock::bandAt (juce::Point<float> p) const
 
 void ToneBlock::paintContent (juce::Graphics& g)
 {
-    g.setColour (colours::background.withAlpha (0.55f));
-    g.fillRoundedRectangle (plot, 3.0f);
+    paintScreen (g, plot.expanded (6.0f).withLeft (plot.getX() - 34.0f).withBottom (plot.getBottom() + 18.0f));
     g.setFont (font (11.0f));
     for (const auto db : { -12.0f, -6.0f, 0.0f, 6.0f, 12.0f })
     {
@@ -839,8 +853,7 @@ void ToneBlock::paintContent (juce::Graphics& g)
         g.setColour (accent.withAlpha (0.5f));
         g.fillPath (d);
     }
-    g.setColour (accent);
-    g.strokePath (curve (tone), juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    strokeGlow (g, curve (tone), accent, 2.0f);
 
     for (int k = 0; k < numBands; ++k)
     {
@@ -849,7 +862,7 @@ void ToneBlock::paintContent (juce::Graphics& g)
         const auto r = hot ? 6.5f : 5.0f;
         g.setColour (hot ? colours::ink : accent);
         g.fillEllipse (pt.x - r, pt.y - r, 2.0f * r, 2.0f * r);
-        g.setColour (colours::panel);
+        g.setColour (colours::screen);
         g.drawEllipse (pt.x - r, pt.y - r, 2.0f * r, 2.0f * r, 1.5f);
     }
 
@@ -862,8 +875,10 @@ void ToneBlock::paintContent (juce::Graphics& g)
         g.setFont (font (12.0f, Weight::semibold));
         const auto w = textWidth (font (12.0f, Weight::semibold), text) + 14.0f;
         const auto box = juce::Rectangle<float> (plot.getRight() - w - 4.0f, plot.getY() + 4.0f, w, 18.0f);
-        g.setColour (colours::panel.withAlpha (0.92f));
+        g.setColour (juce::Colour (0xf21a1b1e));
         g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (accent.withAlpha (0.8f));
+        g.drawRoundedRectangle (box.reduced (0.5f), 4.0f, 1.0f);
         g.setColour (colours::ink);
         g.drawText (text, box, juce::Justification::centred);
     }
@@ -969,25 +984,28 @@ bool ImpulseBlock::update()
 
 void ImpulseBlock::layout (juce::Rectangle<int> r)
 {
-    plot = r.toFloat().withTrimmedLeft (34.0f).withTrimmedBottom (16.0f);
+    plot = r.toFloat().withTrimmedLeft (38.0f).withTrimmedBottom (20.0f).withTrimmedTop (6.0f).withTrimmedRight (8.0f);
 }
 
 void ImpulseBlock::paintTitleRow (juce::Graphics& g, juce::Rectangle<float> r)
 {
     // Tabs on the right, the active one underlined; the legend to their left.
     const juce::StringArray names { "First 200 ms", "Whole" };
-    const auto tabFont = font (12.5f);
-    g.setFont (tabFont);
+    const auto tabFont = font (12.5f, Weight::semibold);
+    auto tabsRow = r.withSizeKeepingCentre (r.getWidth(), 24.0f);
     for (int i = names.size(); --i >= 0;)
+        tabAreas[static_cast<size_t> (i)] = tabsRow.removeFromRight (textWidth (tabFont, names[i]) + 22.0f);
+    paintTray (g, tabAreas[0].getUnion (tabAreas[1]), 5.0f);
+    g.setFont (tabFont);
+    for (int i = 0; i < names.size(); ++i)
     {
-        const auto t = r.removeFromRight (textWidth (tabFont, names[i]) + 16.0f);
-        tabAreas[static_cast<size_t> (i)] = t;
+        const auto t = tabAreas[static_cast<size_t> (i)];
+        if (i == view)
+            paintKey (g, t.reduced (1.5f), 3.5f, false, false);
         g.setColour (i == view ? colours::ink : colours::muted);
         g.drawText (names[i], t, juce::Justification::centred);
-        if (i == view)
-            g.fillRect (t.reduced (8.0f, 0.0f).removeFromBottom (2.0f));
     }
-    r.removeFromRight (18.0f);
+    r.removeFromRight (r.getRight() - tabsRow.getRight() + 18.0f);
 
     const auto key = [&] (juce::Colour c, float width, const juce::String& text) {
         const auto f = font (12.0f);
@@ -1057,8 +1075,7 @@ void ImpulseBlock::paintRegions (juce::Graphics& g, float x0Ms, float spanMs)
 
 void ImpulseBlock::paintContent (juce::Graphics& g)
 {
-    g.setColour (colours::background);
-    g.fillRect (plot);
+    paintScreen (g, plot.expanded (6.0f).withLeft (plot.getX() - 38.0f).withBottom (plot.getBottom() + 20.0f));
     if (view == 0)
         paintWave (g);
     else

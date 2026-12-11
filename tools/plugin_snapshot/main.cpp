@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <tuple>
 
 #include "Parameters.h"
 #include "PluginEditor.h"
@@ -309,7 +311,7 @@ int main (int argc, char** argv)
         const auto analysed = roommatch::ui::analyseReference (reference, roommatch::plugin::GraphWorker::kIsoScale);
         const auto t3 = juce::Time::getMillisecondCounterHiRes();
         roommatch::ui::ViewModel graphs;
-        roommatch::ui::fillGraphs (graphs, analysed.get(), ir, roommatch::plugin::GraphWorker::kIsoScale);
+        roommatch::ui::fillGraphs (graphs, analysed.get(), ir, roommatch::plugin::GraphWorker::kIsoScale, processor.activeBase());
         const auto t4 = juce::Time::getMillisecondCounterHiRes();
         std::printf ("     %.1f s render: loop %.0f ms, whole render %.0f ms; reference analysis %.0f ms (once per match), "
                      "the render's graphs %.0f ms\n",
@@ -334,6 +336,7 @@ int main (int argc, char** argv)
         };
 
         using roommatch::ui::Page;
+        using roommatch::ui::TuneView;
         auto& view = editor->mainView();
         shoot ("01_room_fine_tuned.png");
         processor.setFineTune (false);
@@ -351,9 +354,51 @@ int main (int argc, char** argv)
         set (processor, "toneBand7", -8.0f);
         shoot ("05_engine_lines.png");
         resetAll (processor);
-        view.setPage (Page::analysis);
-        shoot ("06_analysis.png");
-        view.setPage (Page::room);
+        view.setPage (Page::tune);
+        shoot ("06_tune.png");
+        view.setTuneView (TuneView::bands);
+        shoot ("06a_tune_decay_per_band.png");
+        {
+            // The band view's curves are the ones the decay chart's values are read from: each T30 regression gives
+            // the value shown, for the reference and the reverb.
+            const auto& m = view.getModel();
+            bool curves = true, agree = true;
+            int t30s = 0;
+            for (size_t k = 0; k < m.bandDecay.size(); ++k)
+            {
+                const auto& b = m.bandDecay[k];
+                curves = curves && b.matchDb.size() > 10 && b.referenceDb.size() > 10;
+                for (const auto& [isT30, slope, value] : { std::tuple { b.matchIsT30, b.matchSlope, m.decayMeasured[k] },
+                                                           std::tuple { b.referenceIsT30, b.referenceSlope, m.decayReference[k] } })
+                    if (isT30)
+                    {
+                        ++t30s;
+                        agree = agree && std::abs (-60.0f / slope - value) <= 1e-4f * value;
+                    }
+            }
+            std::printf ("     decay per band: %d of 16 values are T30s\n", t30s);
+            check (curves && agree && t30s >= 12, "the decay per band curves carry the decay chart's T30s (reference and reverb)");
+        }
+        const auto measured250 = view.getModel().decayMeasured[2];
+        view.setTuneView (TuneView::relief);
+        shoot ("06c_tune_relief.png");
+        view.setTuneView (TuneView::spectrum);
+        set (processor, "toneBand1", 4.0f);
+        set (processor, "toneBand6", -5.0f);
+        set (processor, "decayBand2", 1.4f);
+        shoot ("06b_tune_edited.png");
+        view.setTuneView (TuneView::bands);
+        view.selectDecayBand (2);
+        shoot ("06d_tune_decay_per_band_edited.png");
+        {
+            const auto now = view.getModel().decayMeasured[2];
+            std::printf ("     250 Hz measured decay: %.3f s at the match, %.3f s with its band x1.4\n",
+                         static_cast<double> (measured250), static_cast<double> (now));
+            check (now > 1.25f * measured250, "a decay band's edit moves its band's measured curve");
+        }
+        view.setTuneView (TuneView::spectrum);
+        resetAll (processor);
+        view.setPage (Page::match);
         view.setLearnOpen (true);
         view.learn().setStep (2);
         shoot ("07_learn.png");
@@ -429,10 +474,15 @@ int main (int argc, char** argv)
         RoomMatchProcessor dropped;
         dropped.setPlayConfigDetails (2, 2, 48000.0, 256);
         dropped.prepareToPlay (48000.0, 256);
-        const auto snap = [&] (const char* name) {
+        const auto snap = [&] (const char* name, const std::function<void (roommatch::ui::MainView&)>& setUp = nullptr,
+                               const std::function<void (const roommatch::ui::ViewModel&)>& inspect = nullptr) {
             std::unique_ptr<juce::AudioProcessorEditor> base (dropped.createEditorAndMakeActive());
             auto* editor = dynamic_cast<RoomMatchEditor*> (base.get());
+            if (setUp != nullptr)
+                setUp (editor->mainView());
             editor->updateNow();
+            if (inspect != nullptr)
+                inspect (editor->mainView().getModel());
             check (writePng (editor->createComponentSnapshot (editor->getLocalBounds(), true, scale), out.getChildFile (name)), name);
             dropped.editorBeingDeleted (base.get());   // a host's wrapper does this before deleting the editor
         };
@@ -494,6 +544,21 @@ int main (int argc, char** argv)
             out.getChildFile ("voice_match.json").replaceWithText (nlohmann::json { { "params", roommatch::plugin::paramsToJson (m.network) },
                                                                                    { "edge_hz", m.network.edgeHz } }.dump());
             snap ("11_dropped_voice.png");
+            // The Tune page's views without a reference impulse response: the reverb's curves alone.
+            const auto tuneView = [] (roommatch::ui::TuneView v) {
+                return [v] (roommatch::ui::MainView& view) {
+                    view.setPage (roommatch::ui::Page::tune);
+                    view.setTuneView (v);
+                };
+            };
+            snap ("11b_voice_tune_decay_per_band.png", tuneView (roommatch::ui::TuneView::bands), [] (const roommatch::ui::ViewModel& vm) {
+                bool alone = vm.reliefReferenceDb.empty();
+                for (const auto& b : vm.bandDecay)
+                    alone = alone && b.referenceDb.empty() && b.matchDb.size() > 10;
+                check (alone, "without a reference the decay per band and relief views draw the reverb alone");
+            });
+            snap ("11c_voice_tune_relief.png", tuneView (roommatch::ui::TuneView::relief));
+            snap ("11d_voice_tune_spectrum.png", tuneView (roommatch::ui::TuneView::spectrum));
 
             // Listen: the same voice played into the plugin as live input, matched every 4 s as it plays (the headless
             // tool drains and matches by hand; in a host the processor's timer does both).

@@ -69,14 +69,17 @@ LearnPanel::LearnPanel()
           { "Large, hard rooms ring for longer; soft furnishings and the air itself swallow the high frequencies first.",
             "The *Decay* chart shows how long each octave takes to fall by 60 dB: its reverberation time. "
             "Circles: the measured room. Line: the reverb." },
-          { { "Show the decay", showPage (Page::room), {}, {}, {} } } },
+          { { "Show the decay", showPage (Page::match), {}, {}, {} } } },
 
         { "Matching: from a recording to a reverb",
           { "A small neural network listens to four seconds of the recording, an impulse response or a person "
             "talking, and sets about 130 parameters of an algorithmic reverb in a few milliseconds, on this computer.",
             "For an impulse response, *Fine-tune* then renders the reverb, measures it the way the room was measured, "
-            "and corrects its decay and colour in under a second." },
-          {} },
+            "and corrects its decay and colour in under a second.",
+            "Still a little off? On the *Tune* page, drag each octave's decay and tone onto the reference's rings. "
+            "Under them, *Decay per band* shows each octave's decay curve against the reference's, *Spectrum* the tone, "
+            "and *Relief* both at once." },
+          { { "Tune it by hand", showPage (Page::tune), {}, {}, {} } } },
 
         { "Inside the reverb",
           { "Eight delay lines feed back into each other through a mixing matrix. On every trip round a line the sound "
@@ -331,27 +334,25 @@ void LearnPanel::paint (juce::Graphics& g)
     const auto accent = model != nullptr ? accentFor (*model) : colours::fromIr;
     const auto& s = steps[static_cast<size_t> (step)];
 
-    // The card, with a thin accent edge along its top.
+    // The card, a module of its own, with a lit strip along its top.
     const auto card = getLocalBounds().toFloat();
-    juce::Path shape;
-    shape.addRoundedRectangle (card, 10.0f);
-    g.setColour (colours::panel);
-    g.fillPath (shape);
+    paintModule (g, card, 8.0f);
     {
+        juce::Path shape;
+        shape.addRoundedRectangle (card, 8.0f);
         juce::Graphics::ScopedSaveState save (g);
         g.reduceClipRegion (shape);
+        g.setColour (accent.withAlpha (0.25f));
+        g.fillRect (card.withHeight (6.0f));
         g.setColour (accent);
-        g.fillRect (card.withHeight (3.0f));
+        g.fillRect (card.withHeight (2.5f));
     }
-    g.setColour (colours::gridStrong);
-    g.strokePath (shape, juce::PathStrokeType (1.0f));
 
     // Header: what this is, where we are, close.
     const auto header = juce::Rectangle<float> (margin, closeArea.getY(), closeArea.getX() - margin - 8.0f, closeArea.getHeight());
-    g.setFont (font (12.5f, Weight::semibold));
+    paintSectionTitle (g, "WHAT IS REVERB MATCHING?", header, colours::muted, false);
     g.setColour (colours::muted);
-    g.drawText ("What is reverb matching?", header, juce::Justification::centredLeft);
-    g.setFont (font (12.5f));
+    g.setFont (font (12.5f, Weight::semibold));
     g.drawText (juce::String (step + 1) + " of " + juce::String (numSteps()), header, juce::Justification::centredRight);
     if (hover == 0)
     {
@@ -394,10 +395,9 @@ void LearnPanel::paint (juce::Graphics& g)
             const auto on = model != nullptr && t.isOn != nullptr && t.isOn (*model);
             const auto r = tryAreas[i];
             const auto hot = hover == 10 + static_cast<int> (i);
-            g.setColour (on ? accent.withAlpha (0.24f) : hot ? colours::hover : colours::raised);
-            g.fillRoundedRectangle (r, 6.0f);
-            g.setColour (on ? accent : hot ? colours::muted : colours::gridStrong);
-            g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
+            paintKey (g, r, 4.0f, hot, false, accent, on ? 0.22f : 0.0f);
+            if (on)
+                paintLed (g, { r.getX() + 11.0f, r.getCentreY() }, 3.2f, accent, 1.0f);
             g.setColour (colours::ink);
             g.setFont (buttonFont());
             g.drawText (t.label, r, juce::Justification::centred);
@@ -406,16 +406,15 @@ void LearnPanel::paint (juce::Graphics& g)
 
     // Back and Next (Done on the last step).
     const auto first = step == 0, last = step == n - 1;
-    g.setColour (first ? colours::panel : hover == 1 ? colours::hover : colours::raised);
-    g.fillRoundedRectangle (backArea, 6.0f);
-    g.setColour (first ? colours::grid : colours::gridStrong);
-    g.drawRoundedRectangle (backArea.reduced (0.5f), 6.0f, 1.0f);
+    if (first)
+        paintTray (g, backArea, 4.0f);
+    else
+        paintKey (g, backArea, 4.0f, hover == 1, false);
     g.setColour (first ? colours::faint : colours::ink);
     g.setFont (buttonFont());
     g.drawText (utf8 ("\xe2\x86\x90  Back"), backArea, juce::Justification::centred);
 
-    g.setColour (hover == 2 ? accent.brighter (0.15f) : accent);
-    g.fillRoundedRectangle (nextArea, 6.0f);
+    paintKey (g, nextArea, 4.0f, hover == 2, false, accent, 1.0f);
     g.setColour (colours::background);
     g.drawText (last ? juce::String ("Done") : utf8 ("Next  \xe2\x86\x92"), nextArea, juce::Justification::centred);
 }

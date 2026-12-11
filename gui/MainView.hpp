@@ -19,9 +19,11 @@ namespace roommatch::ui
 /** The whole interface. Give it the editor's whole window, any size and aspect ratio: it picks a scale,
     uiScale = clamp (min (width / 1280, height / 800), 0.75, 2), and lays everything out in logical pixels
     (width / uiScale by height / uiScale, at least 1280 x 800 within the size limits below), extra width and height
-    going to the graphs. Pages: Room (the card, the big decay chart with draggable bands, energy decay, the room
-    numbers), Engine (EnginePage) and Analysis (four graphs and the numbers); the header, the status bar and, except
-    on the Engine page, the knob strip stay. The Learn panel opens over the right-hand side.
+    going to the graphs. Pages: Match (the card, the big decay chart with draggable bands, energy decay, the room
+    numbers), Tune (for correcting the match by hand: the decay chart and the tone EQ side by side, both draggable,
+    over a choice of the spectrum, the decay per band or the relief, and the numbers) and Engine (EnginePage); the
+    header, the status bar and, except on the Engine page, the knob strip stay. The Learn panel opens over the
+    right-hand side.
 
     setModel may be called often (30 times a second while a control moves): it compares the new model with the last
     one and repaints only the parts whose data changed. Message thread only. */
@@ -41,6 +43,10 @@ public:
 
     void setPage (Page);
     Page getPage() const noexcept { return page; }
+    /** The Tune page's lower view, and the octave (0..7) its decay per band view draws wide. */
+    void setTuneView (TuneView);
+    TuneView getTuneView() const noexcept { return tuneView; }
+    void selectDecayBand (int band);
     void setLearnOpen (bool);
     bool isLearnOpen() const noexcept { return learnPanel.isVisible(); }
     LearnPanel& learn() noexcept { return learnPanel; }
@@ -53,7 +59,7 @@ public:
     std::vector<juce::Slider*> parameterSliders();
 
     /** Edits of host parameters drawn as custom controls: the decay bands ("decayBand0".."decayBand8", a factor;
-        begin/drag/end), Monitor ("monitor", 0 Reference, 1 Match, 2 Dry), Audition ("audition", 0 Input, 1 Voice,
+        begin/drag/end), the tone bands ("toneBand0".."toneBand8", dB), Monitor ("monitor", 0 Reference, 1 Match, 2 Dry), Audition ("audition", 0 Input, 1 Voice,
         2 Drums, 3 Clicks), Direct mode ("directMode", 0 Matched, 1 From input), and whatever EnginePage and
         LearnPanel report. Switches and menus send Gesture::single. */
     EditFn onEdit;
@@ -103,7 +109,8 @@ private:
     LookAndFeel lookAndFeel;
     ViewModel model;
     bool hasModel = false;
-    Page page = Page::room;
+    Page page = Page::match;
+    TuneView tuneView = TuneView::spectrum;
     float uiScale = 1.0f;
 
     Stage stage { *this };
@@ -111,8 +118,10 @@ private:
     RoomCard card;
     DecayChart decay;
     EnergyChart energy;
-    ReliefChart relief;
+    ToneChart tone;
     SpectrumChart spectrum;
+    BandDecayChart bands;
+    ReliefChart relief;
     NumbersRow numbers;
     KnobStrip knobStrip;
     EnginePage enginePage;

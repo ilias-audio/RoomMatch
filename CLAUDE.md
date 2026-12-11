@@ -68,7 +68,7 @@ cmake --preset mac-xcode                                                    # Xc
    the first 4 s are matched).
 
 What to show: Monitor Reference against Match (the measured room against the reverb, instantly, with any
-source); drag a decay point on the Room page; on the Engine page, drag a delay line, the mixing angles (0 deg rings
+source); drag a decay point on the Match page (or fix a band on Tune); on the Engine page, drag a delay line, the mixing angles (0 deg rings
 like a metal tube, 45 deg is smooth) and the tone points with Clicks playing; the Learn panel tells the story in
 seven steps; Listen matches the room you are in from your voice, refining every 4 s, and Monitor Reference then
 plays back what it heard.
@@ -150,11 +150,12 @@ Reference with nothing to play falls back to Match.
 
 **Interface** (`gui/`). `MainView` takes the whole editor window and scales one inner component by
 clamp(min(w/1280, h/800), 0.75, 2), then lays out the logical area (at least 1280 x 800) for its shape. Header
-(`HeaderBar`): pages Room | Engine | Analysis, Hear (Monitor), Play (Audition), Listen, output meter, Learn. Room
+(`HeaderBar`): pages Match | Tune | Engine, Hear (Monitor), Play (Audition), Listen, output meter, Learn. Match
 page: `RoomCard` (file, Match a file..., Examples, Fine-tune, notices), the draggable `DecayChart`, the energy decay
 and the room numbers, the `KnobStrip` of 16 macro controls. Engine page: `EnginePage` + `EngineBlocks` (direct,
-early reflections, delay-line bars, loss per trip, mixing matrix, tone curve, live impulse response). Analysis page:
-the four charts and the numbers row. `LearnPanel` (+ `LearnSketches`) is an overlay on the right. Two ways an edit
+early reflections, delay-line bars, loss per trip, mixing matrix, tone curve, live impulse response). Tune page:
+`DecayChart` and `ToneChart` side by side over a choice of `SpectrumChart`, `BandDecayChart` (one octave
+per panel, one drawn wide) or `ReliefChart`, and the numbers row. `LearnPanel` (+ `LearnSketches`) is an overlay on the right. Two ways an edit
 reaches a parameter: a `juce::Slider` whose component ID is a parameter id is attached by the editor
 (`parameterSliders()`, slider property "attached" = true; the view never sets an attached slider's range or value);
 custom controls (decay points, delay bars, tone points, switches) call `onEdit (id, value in the parameter's units,

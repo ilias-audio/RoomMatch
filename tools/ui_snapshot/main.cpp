@@ -1,5 +1,5 @@
 // Renders the interface to PNG without a display:  ui_snapshot <out-dir> [scale]
-// Writes every page (Room, Engine, Analysis), the Learn panel, an edited state and two window sizes. The data are
+// Writes every page (Match, Tune, Engine), the Learn panel, an edited state and two window sizes. The data are
 // real: the measured OK5 Mermaid meeting room (the model bundle's golden input) against the network's match of it,
 // rendered by the engine; the controls are set in code.
 #include <algorithm>
@@ -132,7 +132,7 @@ int main (int argc, char** argv)
         roommatch::fdnb::PartEnergies parts;
         roommatch::ui::fillGraphs (model, analysed.get(),
                                    roommatch::fdnb::renderImpulse (params, {}, static_cast<int> (reference.size()), false, &parts),
-                                   isoScale);
+                                   isoScale, params);
         model.partLevels = { parts.direct, parts.early, parts.late, params.direct, params.erLevelDb, 0.0 };
         for (const auto g : params.outGains)
             model.partLevels.lateGainSq += g * g;
@@ -162,18 +162,25 @@ int main (int argc, char** argv)
         int step;
         int width, height;
         bool edited;
+        roommatch::ui::TuneView view = roommatch::ui::TuneView::spectrum;
     };
     const Shot shots[] {
-        { "01_room", roommatch::ui::Page::room, false, 0, 1280, 800, false },
-        { "02_room_edited", roommatch::ui::Page::room, false, 0, 1280, 800, true },
+        { "01_match", roommatch::ui::Page::match, false, 0, 1280, 800, false },
+        { "02_match_edited", roommatch::ui::Page::match, false, 0, 1280, 800, true },
         { "03_engine", roommatch::ui::Page::engine, false, 0, 1280, 800, false },
         { "04_engine_edited", roommatch::ui::Page::engine, false, 0, 1280, 800, true },
-        { "05_analysis", roommatch::ui::Page::analysis, false, 0, 1280, 800, false },
-        { "06_learn_step1", roommatch::ui::Page::room, true, 0, 1280, 800, false },
+        { "05_tune", roommatch::ui::Page::tune, false, 0, 1280, 800, false },
+        { "05b_tune_edited", roommatch::ui::Page::tune, false, 0, 1280, 800, true },
+        { "06_learn_step1", roommatch::ui::Page::match, true, 0, 1280, 800, false },
         { "07_learn_step4", roommatch::ui::Page::engine, true, 3, 1280, 800, false },
-        { "08_room_small_1000x660", roommatch::ui::Page::room, false, 0, 1000, 660, false },
+        { "08_match_small_1000x660", roommatch::ui::Page::match, false, 0, 1000, 660, false },
         { "09_engine_wide_1680x900", roommatch::ui::Page::engine, false, 0, 1680, 900, false },
-        { "10_room_tall_1100x900", roommatch::ui::Page::room, false, 0, 1100, 900, false },
+        { "10_match_tall_1100x900", roommatch::ui::Page::match, false, 0, 1100, 900, false },
+        { "11_tune_small_960x620", roommatch::ui::Page::tune, false, 0, 960, 620, false },
+        { "12_tune_decay_per_band", roommatch::ui::Page::tune, false, 0, 1280, 800, false, roommatch::ui::TuneView::bands },
+        { "12b_tune_decay_per_band_edited", roommatch::ui::Page::tune, false, 0, 1280, 800, true, roommatch::ui::TuneView::bands },
+        { "13_tune_relief", roommatch::ui::Page::tune, false, 0, 1280, 800, false, roommatch::ui::TuneView::relief },
+        { "14_tune_decay_per_band_960x620", roommatch::ui::Page::tune, false, 0, 960, 620, false, roommatch::ui::TuneView::bands },
     };
 
     roommatch::fdnb::Controls edited;
@@ -202,6 +209,7 @@ int main (int argc, char** argv)
         view.setBounds (0, 0, shot.width, shot.height);
         view.setModel (modelFor (shot.edited ? edited : roommatch::fdnb::Controls {}));
         view.setPage (shot.page);
+        view.setTuneView (shot.view);
         view.setLearnOpen (shot.learn);
         view.learn().setStep (shot.step);
         const auto image = view.createComponentSnapshot (view.getLocalBounds(), true, static_cast<float> (scale));

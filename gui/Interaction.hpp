@@ -15,6 +15,11 @@ enum class Gesture { begin, drag, end, single };
     juce::Sliders do not use this: give them the parameter id as their component ID and the editor attaches them. */
 using EditFn = std::function<void (const juce::String& id, float value, Gesture)>;
 
-/** The interface's pages. */
-enum class Page { room, engine, analysis };
+/** The interface's pages, in the header's order: Match (match a file or the room you are in), Tune (correct the
+    match by hand: decay and tone per octave, over a view that shows what is off) and Engine (inside the reverb). */
+enum class Page { match, tune, engine };
+
+/** The Tune page's lower view, in the order of its tabs: the spectrum (for the tone EQ), the energy decay of each
+    octave (for the decay points) or the energy decay relief (both at once). */
+enum class TuneView { spectrum, bands, relief };
 } // namespace roommatch::ui

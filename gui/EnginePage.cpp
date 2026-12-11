@@ -27,8 +27,7 @@ void paintEarlyTimeline (juce::Graphics& g, juce::Rectangle<float> r, const View
     const auto xAt = [&] (float ms) { return plot.getX() + plot.getWidth() * ms / span; };
     const auto base = plot.getBottom();
 
-    g.setColour (colours::background.withAlpha (0.6f));
-    g.fillRoundedRectangle (plot.withTrimmedBottom (-2.0f), 3.0f);
+    paintScreen (g, plot.withTrimmedBottom (-2.0f), 3.0f);
     g.setColour (colours::ink);
     g.fillRect (juce::Rectangle<float> (xAt (0.0f) + 1.0f, plot.getY() + 2.0f, 2.0f, plot.getHeight() - 2.0f));
 
@@ -71,13 +70,14 @@ EnginePage::EnginePage()
     directBlock.info = [] (const ViewModel& m) {
         const auto* extra = m.param ("predelay");
         const auto arrives = juce::jmax (0.0f, m.engine.predelayMs - (extra != nullptr ? extra->value : 0.0f));
-        return "It arrives after " + juce::String (arrives, 1) + " ms, through a path gain of " + minus (m.engine.directDb, 1)
-               + " dB.";
+        return "Arrives " + juce::String (arrives, 1) + " ms" + juce::String::fromUTF8 ("  \xc2\xb7  ") + "path gain "
+               + minus (m.engine.directDb, 1) + " dB";
     };
     earlyBlock.info = [] (const ViewModel& m) {
-        return "They start " + juce::String (m.engine.earlyOnsetMs, 1) + " ms after the direct sound, fade within "
-               + juce::String (juce::roundToInt (m.engine.earlyLengthMs)) + " ms, and grow as dense as in a "
-               + juce::String (juce::roundToInt (m.engine.roomVolumeM3)) + juce::String::fromUTF8 (" m\xc2\xb3 room.");
+        const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
+        return "Start +" + juce::String (m.engine.earlyOnsetMs, 1) + " ms" + dot + "fade "
+               + juce::String (juce::roundToInt (m.engine.earlyLengthMs)) + " ms" + dot + "as in a "
+               + juce::String (juce::roundToInt (m.engine.roomVolumeM3)) + juce::String::fromUTF8 (" m\xc2\xb3 room");
     };
 
     earlyBlock.extra = [] (juce::Graphics& g, juce::Rectangle<float> r, const ViewModel& m, juce::Colour accent) {

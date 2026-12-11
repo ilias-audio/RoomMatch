@@ -30,15 +30,17 @@ public:
     int getSliderThumbRadius (juce::Slider&) override { return 4; }
 };
 
-/** A panel with a short title and one plain sentence under it; subclasses lay out and draw what is below. Hover
-    tooltips (set by subclasses as the mouse moves) explain what is under the mouse. */
+/** A module with a short title; the plain sentence that explains it is the title's tooltip. Subclasses lay out and
+    draw what is below. Hover tooltips (set by subclasses as the mouse moves) explain what is under the mouse. */
 class Block : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     Block (juce::String title, juce::String caption);
 
-    /** Height of the title and the caption when the block is `width` wide. */
+    /** Height of the title row (the same at any width). */
     int headerHeight (int width) const;
+    /** Over the title row: the block's explanation; elsewhere what the subclass set for the spot under the mouse. */
+    juce::String getTooltip() override;
 
     void setModel (const ViewModel*);
     void paint (juce::Graphics&) final;
@@ -59,9 +61,7 @@ protected:
 
 private:
     juce::String title, caption;
-    juce::TextLayout captionLayout;
-    mutable int headerWidth = -1, headerHeightAtWidth = 0;     // headerHeight() is asked at 30 Hz
-    juce::Rectangle<float> titleArea, captionArea;
+    juce::Rectangle<float> titleArea;
 };
 
 /** A row of knobs, each with its name above and its reading below, and an optional line of plain text under them. */

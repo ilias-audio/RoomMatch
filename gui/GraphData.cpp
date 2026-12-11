@@ -1,6 +1,7 @@
 #include "GraphData.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -31,10 +32,10 @@ juce::String fmt (double v, int digits, const char* unit)
     return (digits == 0 ? juce::String (juce::roundToInt (v)) : juce::String (v, digits)) + unit;
 }
 
-std::vector<float> floats (const std::vector<double>& x)
+std::vector<float> floats (const std::vector<double>& x, double offset = 0.0)
 {
     std::vector<float> out (x.size());
-    std::transform (x.begin(), x.end(), out.begin(), [] (double v) { return static_cast<float> (v); });
+    std::transform (x.begin(), x.end(), out.begin(), [offset] (double v) { return static_cast<float> (v + offset); });
     return out;
 }
 
@@ -69,6 +70,41 @@ std::vector<float> envelope1ms (const std::vector<double>& x)
     return out;
 }
 
+/** The response after its direct sound: from 2.5 ms after the onset (the first sample within 20 dB of the peak), as
+    in the research code's colour windows. The tone EQ acts on this part only (not on the direct sound). */
+std::vector<double> afterDirect (const std::vector<double>& x)
+{
+    double peak = 0.0;
+    for (const auto v : x)
+        peak = std::max (peak, std::abs (v));
+    std::size_t onset = 0;
+    while (onset < x.size() && std::abs (x[onset]) < 0.1 * peak)
+        ++onset;
+    const auto from = std::min (x.size(), onset + static_cast<std::size_t> (0.0025 * fdnb::kFs));
+    return { x.begin() + static_cast<std::ptrdiff_t> (from), x.end() };
+}
+
+/** A spectrum's level over each tone EQ octave (62.5 Hz x 2^k, k = 0..8, half an octave either side): the mean
+    power of its points there, in dB; NaN where it has no finite point. */
+std::array<double, 9> octaveLevels (const analysis::BandLevels& s)
+{
+    std::array<double, 9> out {};
+    for (std::size_t k = 0; k < out.size(); ++k)
+    {
+        const auto centre = 62.5 * std::pow (2.0, static_cast<double> (k));
+        double power = 0.0;
+        int count = 0;
+        for (std::size_t i = 0; i < s.centresHz.size() && i < s.db.size(); ++i)
+            if (s.centresHz[i] >= centre / std::numbers::sqrt2 && s.centresHz[i] < centre * std::numbers::sqrt2 && std::isfinite (s.db[i]))
+            {
+                power += std::pow (10.0, s.db[i] / 10.0);
+                ++count;
+            }
+        out[k] = count > 0 && power > 0.0 ? 10.0 * std::log10 (power / count) : std::numeric_limits<double>::quiet_NaN();
+    }
+    return out;
+}
+
 /** The relief as the chart reads it: frame-major floats (the analysis keeps it bin-major). */
 std::vector<float> frameMajor (const analysis::Relief& r)
 {
@@ -77,6 +113,35 @@ std::vector<float> frameMajor (const analysis::Relief& r)
         for (std::size_t f = 0; f < r.frames; ++f)
             out[f * r.bins + b] = static_cast<float> (r.db[b * r.frames + f]);
     return out;
+}
+
+/** A band's decay curve as the band view draws it: floats, cut after its last finite point and below -80 dB (the
+    view shows 0 to -70 dB, and a noise-free render's integral falls far below that at its end). */
+std::vector<float> bandCurve (const analysis::DecayCurve& c)
+{
+    std::size_t end = 0;
+    for (std::size_t i = 0; i < c.db.size(); ++i)
+    {
+        if (std::isfinite (c.db[i]) && c.db[i] < -80.0)
+            break;
+        if (std::isfinite (c.db[i]))
+            end = i + 1;
+    }
+    return floats (std::vector<double> (c.db.begin(), c.db.begin() + static_cast<std::ptrdiff_t> (end)));
+}
+
+/** The mean of the finite values (0 if none). */
+double meanOf (const std::array<double, 9>& v)
+{
+    double sum = 0.0;
+    int count = 0;
+    for (const auto x : v)
+        if (std::isfinite (x))
+        {
+            sum += x;
+            ++count;
+        }
+    return count > 0 ? sum / count : 0.0;
 }
 } // namespace
 
@@ -95,28 +160,46 @@ std::shared_ptr<const ReferenceAnalysis> analyseReference (const std::vector<dou
     auto a = std::make_shared<ReferenceAnalysis>();
     a->length = reference.size();
     a->iso = analysis::analyseIso (scaled (reference, isoScale));
-    const auto intersections = analysis::octaveIntersections (a->iso);
-    a->relief = analysis::energyDecayRelief (reference, reference.size(), intersections);
-    a->spectrum = analysis::powerResponse (reference);
+    a->relief = analysis::energyDecayRelief (reference, reference.size(), analysis::octaveIntersections (a->iso));
+    a->spectrum = analysis::powerResponse (afterDirect (reference));
     a->numbers = analysis::numbers (a->iso);
     a->wave = waveHead (reference);
     a->envelopeDb = envelope1ms (reference);
     return a;
 }
 
-void fillGraphs (ViewModel& m, const ReferenceAnalysis* ref, const std::vector<double>& match, double isoScale)
+void fillGraphs (ViewModel& m, const ReferenceAnalysis* ref, const std::vector<double>& match, double isoScale,
+                 const fdnb::Params& rendered)
 {
-    const auto length = ref != nullptr ? ref->length : match.size();
     const auto iso = analysis::analyseIso (scaled (match, isoScale));
-    const auto relief = analysis::energyDecayRelief (match, length);
-    const auto spectrum = analysis::powerResponse (match);
+    const auto relief = analysis::energyDecayRelief (match, ref != nullptr ? ref->length : match.size());
+    const auto spectrum = analysis::powerResponse (afterDirect (match));
     const auto curve = analysis::schroederCurve (scaled (match, isoScale));
 
-    // Decay per octave, 63 Hz .. 8 kHz: T30, else T20, where the analysis finds them valid.
+    // Decay per octave, 63 Hz .. 8 kHz: T30, else T20, where the analysis finds them valid; and the decay curves and
+    // T30 regressions those values come from.
     for (std::size_t k = 0; k < analysis::kOctaves; ++k)
     {
         m.decayReference[k] = ref != nullptr ? static_cast<float> (ref->iso.bands[k].tBest) : nan;
         m.decayMeasured[k] = static_cast<float> (iso.bands[k].tBest);
+
+        auto& b = m.bandDecay[k];
+        b = {};
+        const auto& mine = iso.bands[k];
+        b.matchDb = bandCurve (mine.curve);
+        b.matchIntercept = static_cast<float> (mine.curve.t30Fit.intercept);
+        b.matchSlope = static_cast<float> (mine.curve.t30Fit.slope);
+        b.matchIsT30 = mine.t30.valid;
+        if (ref != nullptr)
+        {
+            const auto& theirs = ref->iso.bands[k];
+            b.referenceDb = bandCurve (theirs.curve);
+            b.referenceIntercept = static_cast<float> (theirs.curve.t30Fit.intercept);
+            b.referenceSlope = static_cast<float> (theirs.curve.t30Fit.slope);
+            b.referenceIsT30 = theirs.t30.valid;
+            if (theirs.mode == analysis::DecayMode::lundeby && std::isfinite (theirs.intersectionS))
+                b.referenceFloorSec = static_cast<float> (theirs.intersectionS);
+        }
     }
 
     // Broadband energy decay from each response's onset: the reference's noise-compensated curve (it ends at the
@@ -175,9 +258,32 @@ void fillGraphs (ViewModel& m, const ReferenceAnalysis* ref, const std::vector<d
         }
     }
 
+    // The spectra of the reflections and tail (what the tone EQ colours), each re its own mean level over the tone
+    // EQ's nine octaves (not at the single 1 kHz bin, where a narrow peak or dip would shift the whole curve), so the
+    // two compare in shape and the tone EQ's octaves read straight off the gap. The overall level is not the tone
+    // EQ's job (Early and Late set it).
+    const auto reverbOctaves = octaveLevels (spectrum);
+    const auto reverbMean = meanOf (reverbOctaves);
     m.spectrumFrequencyHz = floats (spectrum.centresHz);
-    m.spectrumMatchDb = floats (spectrum.db);
-    m.spectrumReferenceDb = ref != nullptr ? floats (ref->spectrum.db) : std::vector<float> (spectrum.db.size(), nan);
+    m.spectrumMatchDb = floats (spectrum.db, -reverbMean);
+    m.spectrumReferenceDb.assign (spectrum.db.size(), nan);
+    m.toneVsReferenceDb = ViewModel::nans<9>();
+    m.toneForReferenceDb = ViewModel::nans<9>();
+    if (ref != nullptr && ref->spectrum.db.size() == spectrum.db.size())
+    {
+        const auto referenceOctaves = octaveLevels (ref->spectrum);
+        const auto referenceMean = meanOf (referenceOctaves);
+        m.spectrumReferenceDb = floats (ref->spectrum.db, -referenceMean);
+        // Each octave: how much louder the reverb is than the reference, and the setting that would remove it.
+        for (std::size_t k = 0; k < reverbOctaves.size(); ++k)
+        {
+            const auto difference = (reverbOctaves[k] - reverbMean) - (referenceOctaves[k] - referenceMean);
+            if (! std::isfinite (difference))
+                continue;
+            m.toneVsReferenceDb[k] = static_cast<float> (difference);
+            m.toneForReferenceDb[k] = static_cast<float> (rendered.toneDb[k + 1] - difference);
+        }
+    }
 
     const auto s = analysis::numbers (iso);
     const auto r = ref != nullptr ? ref->numbers : analysis::Numbers {};

@@ -24,13 +24,16 @@ adjust it with ordinary reverb controls, and watch its technical graphs.
 example room, with the reverb running in real time: the controls are host parameters and the graphs follow them.
 Drop an impulse response or a voice recording on the window (or use "Match a file...") to match its room.
 
-- **Room** page: the decay time of each octave, measured against the original; drag a point to change how long that
-  octave rings. The energy decay curve and the room's acoustic numbers sit beside it, and the 16 macro controls below.
+- **Match** page: drop a file or pick an example, and say whether to match it as an impulse response or as
+  reverberant speech (the plugin guesses, and asks if your choice looks wrong). The decay time of each octave,
+  measured against the original (drag a point to change how long that octave rings), the energy decay curve and the
+  room's acoustic numbers sit beside it, and the 16 macro controls below.
+- **Tune** page: for fixing a match by hand. The decay per octave and the tone EQ side by side, each with how far the
+  reverb is from the original in every octave; below them the spectrum, the energy decay curve of each octave (click
+  one to see it wide, with both T30 fits) or the energy decay relief (original, match or their difference).
 - **Engine** page: the reverb itself, every part editable while it plays: direct sound, early reflections, the eight
   delay lines (drag a line to change its length), their gains, the mixing matrix and its three angles, the tone per
   octave, and the impulse response as heard, against the measured room.
-- **Analysis** page: decay per octave, energy decay curve, energy decay relief (original, match or their
-  difference) and spectrum.
 - In the header: **Hear** the measured room (the input convolved with the impulse response), the match or the dry
   input, switched instantly; **Play** the track's input or a built-in voice, drum loop or clicks; **Listen** to the
   input and match its room as it plays (speech, refined every 4 s); **Learn**, a short guided tour of reverb matching.

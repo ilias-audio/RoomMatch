@@ -13,10 +13,10 @@ namespace roommatch::ui
 {
 // ------------------------------------------------------------------------------------------- small widgets
 
-/** A rounded button in the interface's style. Primary: filled with the accent (one per area). Secondary: an outlined
-    well. Quiet: text only until hovered. Optionally a leading dot (the Listen button's red light) and a trailing
-    chevron (a menu). */
-class PillButton final : public juce::Button
+/** A key in the interface's style. Primary: lit in the accent (one per area). Secondary: a plain key. Quiet: text
+    only until hovered. Optionally a leading indicator light (the Listen button's, lit and pulsing while live) and a
+    trailing chevron (a menu). */
+class PillButton final : public juce::Button, private juce::Timer
 {
 public:
     enum class Style { primary, secondary, quiet };
@@ -33,13 +33,17 @@ public:
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
 private:
+    void timerCallback() override;
+
     Style style;
     juce::Colour accent, dot;
     bool chevron = false, live = false;
+    float pulse = 0.0f;         // the live light's phase (0..1), advanced at 30 Hz while live
 };
 
-/** A row (or column) of mutually exclusive choices. The selected one is filled; disabled ones are drawn faint and
-    ignore clicks. `tabs` draws page tabs instead: text with an accent bar under the selected one. */
+/** A row (or column) of mutually exclusive choices: keys in a recessed tray, the selected one raised with a lit strip;
+    disabled ones are drawn faint and ignore clicks. `tabs` draws page tabs instead: capitals with a lit bar under the
+    selected one. */
 class SegmentedControl final : public juce::Component, public juce::TooltipClient
 {
 public:
@@ -77,7 +81,8 @@ private:
     bool vertical = false;
 };
 
-/** An on/off switch with its label. The state comes from the model (setToggleState); a click only reports it. */
+/** An on/off latching key with an indicator light and its label. The state comes from the model (setToggleState); a
+    click only reports it. */
 class SwitchButton final : public juce::Button
 {
 public:
@@ -96,11 +101,37 @@ public:
     void paint (juce::Graphics&) override;
 };
 
+/** A rotary control for a host parameter (its component ID is the parameter id). Drag up or right to raise it; hold
+    Shift for fine steps (a fifth of the travel; pressing or releasing Shift mid-drag continues from where the knob
+    is, so it never jumps). A double-click returns it to the match (the attachment sets that value). Its parent is
+    repainted around it when the mouse enters, leaves, presses or releases it, so a label or readout drawn there can
+    follow the hover and the drag. */
+class Knob final : public juce::Slider
+{
+public:
+    Knob();
+
+    void mouseEnter (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    void repaintAround();
+    void anchorAt (juce::Point<float>, bool fineSteps);
+
+    juce::Point<float> anchor;
+    double anchorProportion = 0.0;
+    bool fine = false, dragging = false;
+};
+
 // ------------------------------------------------------------------------------------------- knob strip
 
 /** The engineer's 16 controls in five groups, plus the Direct-mode switch. Each knob shows its name, the value the
-    engine runs (the model's parameter text), a tooltip saying exactly what it does and, for controls that come from
-    the match, a tick at the matched position. A knob that does nothing in the current Direct mode is dimmed. The knobs are juce::Sliders whose component IDs are the parameter ids: the editor attaches them to the
+    engine runs (the model's parameter text) on a small readout, lit while the knob is touched, a tooltip saying
+    exactly what it does and, for controls that come from the match, a marker at the matched position. Decay, Size and
+    Mix, which shape the room most, are drawn larger. A knob that does nothing in the current Direct mode is dimmed. The knobs are juce::Sliders whose component IDs are the parameter ids: the editor attaches them to the
     host parameters and marks them with the property "attached"; an unattached slider (the snapshot tool) takes its
     range and value from the model instead. */
 class KnobStrip final : public juce::Component
@@ -131,6 +162,7 @@ private:
         juce::String id, label, value;
         std::unique_ptr<juce::Slider> slider;
         bool active = true;     // false: it does nothing in the current Direct mode, drawn dimmed
+        bool hero = false;      // one of the three that shape the room most (Decay, Size, Mix): a larger knob
     };
     struct Group
     {
@@ -140,6 +172,7 @@ private:
         juce::Rectangle<int> area;
     };
 
+    int readoutTop = 0;         // the readouts' common top edge (logical pixels)
     std::vector<Group> groups;
     SegmentedControl directMode { { "Matched", "From input" } };
     juce::Rectangle<int> directLabel;

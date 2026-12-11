@@ -99,25 +99,29 @@ void RoomCard::showExamples()
 void RoomCard::resized()
 {
     auto r = getLocalBounds().reduced (pad, 0);
-    r.removeFromTop (14);
-    titleArea = r.removeFromTop (24);
-    r.removeFromTop (4);
-    fileArea = r.removeFromTop (20);
-    r.removeFromTop (spacing + 2);
-    envelopeArea = r.removeFromTop (80);
-    r.removeFromTop (6);
-    infoArea = r.removeFromTop (18);
-    r.removeFromTop (spacing + 4);
+    r.removeFromTop (10);
+    titleArea = r.removeFromTop (22);
+    r.removeFromTop (8);
+
+    // The display: the file's name, its envelope and what it is.
+    screenArea = r.removeFromTop (6 + 20 + 4 + 76 + 4 + 18 + 6).expanded (6, 0);
+    auto inside = screenArea.reduced (10, 6);
+    fileArea = inside.removeFromTop (20);
+    inside.removeFromTop (4);
+    envelopeArea = inside.removeFromTop (76);
+    inside.removeFromTop (4);
+    infoArea = inside.removeFromTop (18);
+    r.removeFromTop (16);
 
     // Match as: side by side when both fit, else one above the other.
     matchAsLabelArea = r.removeFromTop (16);
-    r.removeFromTop (4);
+    r.removeFromTop (6);
     const auto sideBySide = matchAs.getIdealWidth() <= static_cast<float> (r.getWidth());
     matchAs.setVertical (! sideBySide);
-    matchAs.setBounds (r.removeFromTop (sideBySide ? 30 : 56));
-    r.removeFromTop (spacing + 4);
+    matchAs.setBounds (r.removeFromTop (sideBySide ? 32 : 60));
+    r.removeFromTop (spacing + 6);
 
-    auto buttons = r.removeFromTop (34);
+    auto buttons = r.removeFromTop (36);
     examplesButton.setBounds (buttons.removeFromRight (104));
     buttons.removeFromRight (spacing);
     matchButton.setBounds (buttons);
@@ -128,10 +132,11 @@ void RoomCard::resized()
     fineTuneInfo.setVisible (showFineTune);
     if (showFineTune)
     {
-        auto row = r.removeFromTop (26);
-        fineTune.setBounds (row.removeFromLeft (124));
+        auto row = r.removeFromTop (30);
+        fineTune.setBounds (row.removeFromLeft (juce::roundToInt (38.0f + textWidth (font (14.0f, Weight::semibold), fineTune.getButtonText()))));
+        row.removeFromLeft (4);
         fineTuneInfo.setBounds (row.removeFromLeft (22));
-        r.removeFromTop (4);
+        r.removeFromTop (6);
     }
 
     // The question when the last file looked like the other kind: its words, and a button that answers yes.
@@ -142,44 +147,41 @@ void RoomCard::resized()
     {
         const auto textWidth = static_cast<float> (r.getWidth() - 24);
         questionText = noticeLayout (model->kindQuestion, textWidth);
-        const auto h = juce::roundToInt (questionText.getHeight()) + 16 + 30 + 10;
+        const auto h = juce::roundToInt (questionText.getHeight()) + 16 + 32 + 10;
         questionArea = r.removeFromTop (h);
-        auto inside = questionArea.reduced (10, 8).withTrimmedLeft (3);
-        const auto buttonRow = inside.removeFromBottom (30);
+        auto box = questionArea.reduced (10, 8).withTrimmedLeft (3);
+        const auto buttonRow = box.removeFromBottom (32);
         questionButton.setBounds (buttonRow.withWidth (juce::jmin (buttonRow.getWidth(),
                                                                    juce::roundToInt (questionButton.getIdealWidth()))));
         r.removeFromTop (spacing);
     }
     noteArea = r.removeFromTop (36);
     r.removeFromTop (spacing);
-    legendArea = r.removeFromTop (18);
-    r.removeFromTop (2 * spacing);
     noticesArea = r.withTrimmedBottom (pad);
 }
 
 void RoomCard::paint (juce::Graphics& g)
 {
     g.fillAll (colours::background);
-    g.setColour (colours::panel);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+    paintModule (g, getLocalBounds().toFloat().withTrimmedBottom (1.0f));
     if (model == nullptr)
         return;
     const auto& m = *model;
     const auto accent = accentFor (m);
 
     // Title (what the file is matched as is the switch below).
-    g.setColour (colours::ink);
-    g.setFont (font (15.0f, Weight::semibold));
-    g.drawText ("Reference", titleArea.toFloat(), juce::Justification::centredLeft);
+    paintSectionTitle (g, "REFERENCE", titleArea.toFloat(), colours::ink.withAlpha (0.86f), true, 12.5f);
 
-    g.setColour (colours::ink.withAlpha (0.9f));
-    g.setFont (font (13.5f));
+    paintScreen (g, screenArea.toFloat());
+    g.setColour (colours::ink);
+    g.setFont (font (14.0f, Weight::semibold));
     g.drawText (m.fileName, fileArea, juce::Justification::centredLeft, true);
 
     // The loaded file's envelope (dB), the 4 s windows the network heard shaded.
     const auto env = envelopeArea.toFloat();
-    g.setColour (colours::background);
-    g.fillRoundedRectangle (env, 6.0f);
+    g.setColour (colours::grid);
+    for (int i = 1; i < 4; ++i)
+        g.fillRect (env.getX(), env.getY() + env.getHeight() * static_cast<float> (i) / 4.0f, env.getWidth(), 1.0f);
     if (! m.cardEnvelopeDb.empty() && m.cardSeconds > 0.0f)
     {
         g.saveState();
@@ -188,7 +190,7 @@ void RoomCard::paint (juce::Graphics& g)
         {
             const auto x0 = env.getX() + env.getWidth() * m.cardWindowsSec[i] / m.cardSeconds;
             const auto x1 = env.getX() + env.getWidth() * juce::jmin (1.0f, (m.cardWindowsSec[i] + 4.0f) / m.cardSeconds);
-            g.setColour (accent.withAlpha (0.16f));
+            g.setColour (accent.withAlpha (0.14f));
             g.fillRect (juce::Rectangle<float> (x0, env.getY(), x1 - x0, env.getHeight()).reduced (1.0f, 0.0f));
             g.setColour (accent);
             g.setFont (font (11.5f, Weight::semibold));
@@ -206,7 +208,7 @@ void RoomCard::paint (juce::Graphics& g)
         }
         p.lineTo (env.getRight(), env.getBottom());
         p.closeSubPath();
-        g.setColour (colours::ink.withAlpha (0.5f));
+        g.setGradientFill (juce::ColourGradient (colours::ink.withAlpha (0.6f), 0.0f, env.getY(), colours::ink.withAlpha (0.25f), 0.0f, env.getBottom(), false));
         g.fillPath (p);
         g.restoreState();
     }
@@ -220,39 +222,20 @@ void RoomCard::paint (juce::Graphics& g)
     g.setColour (colours::muted);
     g.setFont (font (12.5f));
     g.drawText (m.cardInfo, infoArea, juce::Justification::centredLeft, true);
-    g.drawText ("Match the file as", matchAsLabelArea, juce::Justification::centredLeft, true);
+    paintSectionTitle (g, "MATCH THE FILE AS", matchAsLabelArea.toFloat(), colours::muted, false, 10.5f);
 
     if (! questionArea.isEmpty())
     {
         auto box = questionArea.toFloat();
-        g.setColour (colours::background.withAlpha (0.7f));
-        g.fillRoundedRectangle (box, 6.0f);
+        paintTray (g, box, 5.0f);
         g.setColour (accent);
-        g.fillRoundedRectangle (box.removeFromLeft (3.0f), 1.5f);
+        g.fillRoundedRectangle (box.removeFromLeft (3.0f).reduced (0.0f, 4.0f), 1.5f);
         questionText.draw (g, box.reduced (10.0f, 8.0f).withTrimmedLeft (1.0f).withHeight (questionText.getHeight()));
     }
 
     g.setFont (font (13.0f));
     g.setColour (colours::muted);
     g.drawFittedText (m.cardNote, noteArea, juce::Justification::centredLeft, 2, 1.0f);
-
-    // What the colours mean.
-    auto legend = legendArea.toFloat();
-    const auto key = [&] (juce::Colour c, const juce::String& text, bool ring) {
-        const auto dot = juce::Rectangle<float> (legend.getX(), legend.getCentreY() - 4.5f, 9.0f, 9.0f);
-        g.setColour (c);
-        if (ring)
-            g.drawEllipse (dot.reduced (0.8f), 1.6f);
-        else
-            g.fillEllipse (dot);
-        legend.removeFromLeft (16.0f);
-        g.setColour (colours::ink);
-        g.setFont (font (13.0f));
-        const auto w = textWidth (font (13.0f), text) + 18.0f;
-        g.drawText (text, legend.removeFromLeft (w), juce::Justification::centredLeft);
-    };
-    key (colours::ink, "Reference", true);
-    key (accent, "Matched reverb", false);
 
     // Notices in plain words, as many as fit.
     auto area = noticesArea.toFloat();
@@ -263,10 +246,9 @@ void RoomCard::paint (juce::Graphics& g)
         if (h > area.getHeight())
             break;
         auto box = area.removeFromTop (h);
-        g.setColour (colours::background.withAlpha (0.7f));
-        g.fillRoundedRectangle (box, 6.0f);
+        paintTray (g, box, 5.0f);
         g.setColour (colours::notice);
-        g.fillRoundedRectangle (box.removeFromLeft (3.0f), 1.5f);
+        g.fillRoundedRectangle (box.removeFromLeft (3.0f).reduced (0.0f, 4.0f), 1.5f);
         layout.draw (g, box.reduced (10.0f, 8.0f).withTrimmedLeft (1.0f));
         area.removeFromTop (static_cast<float> (spacing));
     }

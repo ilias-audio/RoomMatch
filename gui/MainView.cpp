@@ -9,7 +9,7 @@ namespace
 {
 constexpr int headerHeight = 56;
 constexpr int statusHeight = 28;
-constexpr int knobHeight = 128;
+constexpr int knobHeight = 138;
 constexpr int cardWidth = 272;
 constexpr int learnWidth = 380;
 constexpr int numbersRowHeight = 44;
@@ -89,7 +89,7 @@ MainView::MainView()
 
     for (auto* c : std::initializer_list<juce::Component*> { &header, &card, &decay, &energy, &numbers, &knobStrip })
         stage.addAndMakeVisible (c);
-    for (auto* c : std::initializer_list<juce::Component*> { &relief, &spectrum, &enginePage, &learnFrame })
+    for (auto* c : std::initializer_list<juce::Component*> { &tone, &spectrum, &bands, &relief, &enginePage, &learnFrame })
         stage.addChildComponent (c);
     learnFrame.addChildComponent (learnPanel);
 
@@ -97,6 +97,7 @@ MainView::MainView()
     header.onEdit = forward;
     knobStrip.onEdit = forward;
     decay.onEdit = forward;
+    tone.onEdit = forward;
     enginePage.onEdit = forward;
     learnPanel.onEdit = forward;
 
@@ -130,6 +131,16 @@ MainView::MainView()
         if (onResetParameter != nullptr)
             onResetParameter (id);
     };
+    // Pressing a decay point on the Tune page shows that octave's decay curves, unless the relief is up.
+    decay.onBandPicked = [this] (int band) {
+        if (page != Page::tune || band >= 8)
+            return;
+        bands.selectBand (band);
+        if (tuneView == TuneView::spectrum)
+            setTuneView (TuneView::bands);
+    };
+    for (auto* chart : std::initializer_list<ChartPanel*> { &spectrum, &bands, &relief })
+        chart->onTabChange = [this] (int index) { setTuneView (static_cast<TuneView> (index)); };
     learnPanel.onClose = [this] { setLearnOpen (false); };
     learnPanel.onShowPage = [this] (Page p) { setPage (p); };
     learnPanel.onListen = [this] {
@@ -137,7 +148,7 @@ MainView::MainView()
             onListen();
     };
 
-    for (auto* chart : std::initializer_list<ChartPanel*> { &decay, &energy, &relief, &spectrum })
+    for (auto* chart : std::initializer_list<ChartPanel*> { &decay, &energy, &tone, &spectrum, &bands, &relief })
         chart->setModel (&model);
     numbers.setModel (&model);
     card.setModel (&model);
@@ -178,6 +189,25 @@ void MainView::setModel (const ViewModel& m)
     const auto timeChanged = ! same (m.displaySeconds, model.displaySeconds);
     const auto energyChanged = all || timeChanged || ! same (m.edcTimeSec, model.edcTimeSec) || ! same (m.edcReferenceDb, model.edcReferenceDb)
                                || ! same (m.edcMatchDb, model.edcMatchDb) || ! same (m.noiseFloorSec, model.noiseFloorSec);
+    bool toneBands = true;
+    for (int k = 0; k < 9 && toneBands; ++k)
+    {
+        const auto id = "toneBand" + juce::String (k);
+        toneBands = same (m.param (id), model.param (id));
+    }
+    const auto toneChanged = all || ! toneBands || ! same (m.engine.toneDb, model.engine.toneDb)
+                             || ! same (m.engine.toneDbAtMatch, model.engine.toneDbAtMatch)
+                             || ! same (m.toneVsReferenceDb, model.toneVsReferenceDb) || ! same (m.toneForReferenceDb, model.toneForReferenceDb);
+    bool bandCurves = true;
+    for (size_t k = 0; k < m.bandDecay.size() && bandCurves; ++k)
+    {
+        const auto &a = m.bandDecay[k], &b = model.bandDecay[k];
+        bandCurves = same (a.referenceDb, b.referenceDb) && same (a.matchDb, b.matchDb) && same (a.referenceIntercept, b.referenceIntercept)
+                     && same (a.referenceSlope, b.referenceSlope) && same (a.matchIntercept, b.matchIntercept)
+                     && same (a.matchSlope, b.matchSlope) && a.referenceIsT30 == b.referenceIsT30 && a.matchIsT30 == b.matchIsT30
+                     && same (a.referenceFloorSec, b.referenceFloorSec);
+    }
+    const auto bandsChanged = all || ! bandCurves || ! same (m.decayMeasured, model.decayMeasured) || ! same (m.decayReference, model.decayReference);
     const auto reliefData = all || m.reliefFrames != model.reliefFrames || m.reliefBins != model.reliefBins
                             || ! same (m.reliefSeconds, model.reliefSeconds) || ! same (m.reliefFrequencyHz, model.reliefFrequencyHz)
                             || ! same (m.reliefMatchDb, model.reliefMatchDb) || ! same (m.reliefReferenceDb, model.reliefReferenceDb);
@@ -205,12 +235,16 @@ void MainView::setModel (const ViewModel& m)
         decay.repaint();
     if (energyChanged)
         energy.repaint();
+    if (toneChanged)
+        tone.repaint();
+    if (spectrumChanged)
+        spectrum.repaint();
+    if (bandsChanged)
+        bands.repaint();
     if (reliefData)
         relief.dataChanged();
     else if (timeChanged)
         relief.repaint();
-    if (spectrumChanged)
-        spectrum.repaint();
     if (numbersChanged)
         numbers.repaint();
     if (statusChanged)
@@ -225,6 +259,21 @@ void MainView::setPage (Page p)
     header.setPage (p);
     layout();
     stage.repaint();
+}
+
+void MainView::setTuneView (TuneView v)
+{
+    tuneView = v;
+    // Each lower chart carries the same tabs; a click moved the clicked chart's tab, so each goes back to its own.
+    spectrum.setActiveTab (static_cast<int> (TuneView::spectrum));
+    bands.setActiveTab (static_cast<int> (TuneView::bands));
+    relief.setActiveTab (static_cast<int> (TuneView::relief));
+    layout();
+}
+
+void MainView::selectDecayBand (int band)
+{
+    bands.selectBand (band);
 }
 
 void MainView::setLearnOpen (bool open)
@@ -268,14 +317,16 @@ void MainView::layout()
     statusArea = area.removeFromBottom (statusHeight);
     auto content = area.reduced (spacing);
 
-    const auto room = page == Page::room, analysis = page == Page::analysis, engine = page == Page::engine;
+    const auto match = page == Page::match, tune = page == Page::tune, engine = page == Page::engine;
     knobStrip.setVisible (! engine);
-    card.setVisible (room);
+    card.setVisible (match);
     decay.setVisible (! engine);
-    energy.setVisible (! engine);
+    energy.setVisible (match);
     numbers.setVisible (! engine);
-    relief.setVisible (analysis);
-    spectrum.setVisible (analysis);
+    tone.setVisible (tune);
+    spectrum.setVisible (tune && tuneView == TuneView::spectrum);
+    bands.setVisible (tune && tuneView == TuneView::bands);
+    relief.setVisible (tune && tuneView == TuneView::relief);
     enginePage.setVisible (engine);
 
     if (! engine)
@@ -284,7 +335,7 @@ void MainView::layout()
         content.removeFromBottom (spacing);
     }
 
-    if (room)
+    if (match)
     {
         // The card, then the decay chart (it takes any extra width) and a column of energy decay over the numbers.
         card.setBounds (content.removeFromLeft (cardWidth));
@@ -292,25 +343,25 @@ void MainView::layout()
         auto column = content.removeFromRight (juce::jlimit (340, 480, juce::roundToInt (0.38f * static_cast<float> (content.getWidth()))));
         content.removeFromRight (spacing);
         decay.setBounds (content);
-        decay.setShowHint (true);
         numbers.setListLayout (true);
         numbers.setBounds (column.removeFromBottom (NumbersRow::listHeight (juce::jmax (7, static_cast<int> (model.numbers.size())))));
         column.removeFromBottom (spacing);
         energy.setBounds (column);
     }
-    else if (analysis)
+    else if (tune)
     {
+        // Decay and tone side by side (their octaves line up), the chosen view under them, the numbers at the bottom.
         numbers.setListLayout (false);
         numbers.setBounds (content.removeFromBottom (numbersRowHeight));
         content.removeFromBottom (spacing);
-        const auto top = content.removeFromTop ((content.getHeight() - spacing) / 2);
+        auto top = content.removeFromTop (juce::roundToInt (0.57f * static_cast<float> (content.getHeight() - spacing)));
         content.removeFromTop (spacing);
-        const auto half = (content.getWidth() - spacing) / 2;
-        decay.setBounds (top.withWidth (half));
-        decay.setShowHint (false);
-        energy.setBounds (top.withTrimmedLeft (half + spacing));
-        relief.setBounds (content.withWidth (half));
-        spectrum.setBounds (content.withTrimmedLeft (half + spacing));
+        const auto half = (top.getWidth() - spacing) / 2;
+        decay.setBounds (top.removeFromLeft (half));
+        top.removeFromLeft (spacing);
+        tone.setBounds (top);
+        for (auto* c : std::initializer_list<juce::Component*> { &spectrum, &bands, &relief })
+            c->setBounds (content);
     }
     else
     {
@@ -330,14 +381,19 @@ void MainView::paint (juce::Graphics& g)
 
 void MainView::paintStage (juce::Graphics& g)
 {
-    g.fillAll (colours::background);
+    // The chassis: a little lighter towards the top, as if lit from above.
+    const auto all = stage.getLocalBounds().toFloat();
+    g.setGradientFill (juce::ColourGradient (lift (colours::background, 0.025f), 0.0f, all.getY(), colours::background, 0.0f, all.getBottom(), false));
+    g.fillAll();
     const auto status = statusArea.toFloat();
     if (! g.clipRegionIntersects (statusArea))
         return;
-    g.setColour (colours::headerBar);
+    g.setColour (colours::headerBar.darker (0.3f));
     g.fillRect (status);
-    g.setColour (colours::grid.brighter (0.1f));
+    g.setColour (juce::Colours::black.withAlpha (0.8f));
     g.fillRect (status.withHeight (1.0f));
+    g.setColour (juce::Colours::white.withAlpha (0.04f));
+    g.fillRect (status.withHeight (1.0f).translated (0.0f, 1.0f));
     g.setFont (font (12.5f));
     g.setColour (colours::muted);
     const auto text = status.reduced (2.0f * spacing, 0.0f);

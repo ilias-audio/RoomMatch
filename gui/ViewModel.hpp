@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -12,6 +13,14 @@ namespace roommatch::ui
     snapshot tools fill it from files. The view never computes acoustics itself. */
 struct ViewModel
 {
+    template <std::size_t N>
+    static std::array<float, N> nans()
+    {
+        std::array<float, N> a;
+        a.fill (std::numeric_limits<float>::quiet_NaN());
+        return a;
+    }
+
     enum class Source { impulseResponse, recording };            // what the match came from
     enum class Monitor { reference, match, dry };                // what the plugin plays (host parameter "monitor")
     enum class Audition { host, voice, drums, clicks };          // what feeds it (host parameter "audition")
@@ -97,14 +106,39 @@ struct ViewModel
     std::vector<float> edcTimeSec, edcReferenceDb, edcMatchDb;
     float noiseFloorSec = -1.0f;        // reference's noise-floor intersection, < 0 if none
 
-    // Energy decay relief: dB re maximum, `reliefFrames` x `reliefBins`, bins on a log axis from
-    // reliefFrequencyHz.front() to .back().
+    // Energy decay per analysis octave (63 Hz .. 8 kHz), from the same analysis as decayReference and decayMeasured,
+    // so the curves and those values agree. Each curve is in dB re its start, every 1 ms from the response's onset,
+    // NaN where the analysis has no decay (after the reference's noise floor); the reverb's stops below -80 dB. The
+    // T30 regression is dB = intercept + slope x t (NaN where it did not run); `...IsT30` says whether the decay
+    // chart's value is that T30 (else a T20, from -5 to -25 dB). The reference's curve stops at its noise floor,
+    // `referenceFloorSec` after the onset (< 0: it has none).
+    struct BandDecay
+    {
+        std::vector<float> referenceDb, matchDb;
+        float referenceIntercept = std::numeric_limits<float>::quiet_NaN(), referenceSlope = std::numeric_limits<float>::quiet_NaN();
+        float matchIntercept = std::numeric_limits<float>::quiet_NaN(), matchSlope = std::numeric_limits<float>::quiet_NaN();
+        bool referenceIsT30 = false, matchIsT30 = false;
+        float referenceFloorSec = -1.0f;
+    };
+    std::array<BandDecay, 8> bandDecay;
+
+    // Energy decay relief: dB re maximum, `reliefFrames` x `reliefBins` (frame-major), bins on a log axis from
+    // reliefFrequencyHz.front() to .back(). The reference's stops at its noise floor (NaN after it).
     int reliefFrames = 0, reliefBins = 0;
     float reliefSeconds = 4.0f;
     std::vector<float> reliefFrequencyHz, reliefMatchDb, reliefReferenceDb;
 
-    // Spectrum: 1/24-octave power in dB re 1 kHz.
+    // Spectrum of the reflections and tail (each response from 2.5 ms after its direct sound: what the tone EQ acts
+    // on): 1/24-octave power in dB, each curve re its own mean level over the tone EQ's nine octaves (so the two
+    // compare in shape; the overall level is the Early and Late controls' job).
     std::vector<float> spectrumFrequencyHz, spectrumReferenceDb, spectrumMatchDb;
+
+    // Tone against the reference, per tone band (the 9 octaves, 63 Hz .. 16 kHz), from the last render: the reverb's
+    // level minus the reference's (dB, each spectrum's power over the octave re its mean over the nine), and the
+    // tone setting that would bring the octave to the reference's level (dB: the setting rendered minus that
+    // difference; an estimate, as neighbouring octaves overlap). NaN without a reference.
+    std::array<float, 9> toneVsReferenceDb = nans<9>();
+    std::array<float, 9> toneForReferenceDb = nans<9>();
 
     // Numbers row: label, match value, reference value (already formatted), and a plain-words explanation.
     struct Number { juce::String label, match, reference, tooltip; };

@@ -1,5 +1,7 @@
 #include "HeaderBar.hpp"
 
+#include <cmath>
+
 #include "Theme.hpp"
 
 namespace roommatch::ui
@@ -14,15 +16,30 @@ const juce::String hearLabel ("Hear"), playLabel ("Play");
 
 PeakMeter::PeakMeter()
 {
-    setTooltip ("Output peak level (dBFS).");
+    setTooltip ("Output peak level (dBFS), the peak held for 1.5 s.");
 }
 
 void PeakMeter::setLevel (float dbfs)
 {
-    const auto q = dbfs <= -60.0f ? -60.0f : std::round (2.0f * dbfs) / 2.0f;
-    if (! juce::exactlyEqual (q, shownDb))
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto dt = lastMs > 0.0 ? juce::jlimit (0.0, 0.25, (now - lastMs) / 1000.0) : 0.0;
+    lastMs = now;
+    const auto in = juce::jlimit (-60.0f, 6.0f, std::isfinite (dbfs) ? dbfs : -60.0f);
+    barDb = in >= barDb ? in : juce::jmax (in, barDb - 24.0f * static_cast<float> (dt));
+    if (in >= holdDb || now - holdMs > 1500.0)
     {
-        shownDb = q;
+        holdDb = in;
+        holdMs = now;
+    }
+
+    const auto segmentAt = [] (float db) { return juce::jlimit (0, segments, juce::roundToInt (static_cast<float> (segments) * (db + 60.0f) / 60.0f)); };
+    const auto lit = segmentAt (barDb), hold = segmentAt (holdDb);
+    const auto text = holdDb <= -59.5f ? -1000 : juce::roundToInt (holdDb);
+    if (lit != shownLit || hold != shownHold || text != shownText)
+    {
+        shownLit = lit;
+        shownHold = hold;
+        shownText = text;
         repaint();
     }
 }
@@ -30,23 +47,26 @@ void PeakMeter::setLevel (float dbfs)
 void PeakMeter::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (colours::muted);
-    g.setFont (font (12.5f));
-    g.drawText ("Out", r.removeFromLeft (28.0f), juce::Justification::centredLeft);
+    paintSectionTitle (g, "OUT", r.removeFromLeft (30.0f), colours::muted, false);
     const auto text = r.removeFromRight (44.0f);
-    const auto bar = r.reduced (2.0f, 0.0f).withSizeKeepingCentre (r.getWidth() - 4.0f, 6.0f);
-    g.setColour (colours::background);
-    g.fillRoundedRectangle (bar, 3.0f);
-    const auto level = juce::jlimit (0.0f, 1.0f, (shownDb + 60.0f) / 60.0f);
-    if (level > 0.0f)
+    const auto tray = r.reduced (2.0f, 0.0f).withSizeKeepingCentre (r.getWidth() - 4.0f, 12.0f);
+    paintTray (g, tray, 3.0f);
+
+    const auto inner = tray.reduced (3.0f, 3.0f);
+    const auto w = inner.getWidth() / static_cast<float> (segments);
+    for (int i = 0; i < segments; ++i)
     {
-        const auto c = shownDb > -1.0f ? colours::live : shownDb > -6.0f ? colours::fromRecording : juce::Colour (0xff4fc08d);
-        g.setColour (c);
-        g.fillRoundedRectangle (bar.withWidth (juce::jmax (3.0f, bar.getWidth() * level)), 3.0f);
+        const auto db = -60.0f + 60.0f * (static_cast<float> (i) + 0.5f) / static_cast<float> (segments);
+        const auto c = db > -3.0f ? colours::live : db > -12.0f ? colours::fromRecording : colours::meterLow;
+        const auto on = i < shownLit || i == shownHold - 1;
+        const auto cell = inner.withX (inner.getX() + w * static_cast<float> (i)).withWidth (w).reduced (0.6f, 0.0f);
+        g.setColour (on ? c : c.withAlpha (0.13f));
+        g.fillRect (cell);
     }
-    g.setColour (shownDb > -60.0f ? colours::ink : colours::faint);
-    g.setFont (font (12.5f, Weight::semibold));
-    g.drawText (shownDb > -60.0f ? juce::String (juce::roundToInt (shownDb)) + " dB" : juce::String::fromUTF8 ("\xe2\x80\x93"),
+
+    g.setColour (shownText > -1000 ? colours::ink : colours::faint);
+    g.setFont (font (13.0f, Weight::semibold));
+    g.drawText (shownText > -1000 ? juce::String (shownText) + " dB" : juce::String::fromUTF8 ("\xe2\x80\x93"),
                 text, juce::Justification::centredRight);
 }
 
@@ -55,9 +75,10 @@ void PeakMeter::paint (juce::Graphics& g)
 HeaderBar::HeaderBar() : accent (colours::fromIr)
 {
     setOpaque (true);
-    tabs.setTooltips ({ "The room: match a file, shape its decay, hear it.",
-                        "Inside the reverb: the delay network the network set up, every part editable.",
-                        "Every graph against the reference, in detail." });
+    tabs.setTooltips ({ "Match a file or the room you are in, shape its decay, hear it.",
+                        "Tune the match by hand: drag each octave's decay and tone until the reverb sits on the "
+                        "reference. Below them, check by eye: the spectrum, each octave's decay curve, or the relief.",
+                        "Inside the reverb: the delay network the network set up, every part editable." });
     tabs.onChange = [this] (int index) {
         if (onPage != nullptr)
             onPage (static_cast<Page> (index));
@@ -125,7 +146,6 @@ void HeaderBar::setModel (const ViewModel& m)
         listenText = m.listenText;
         listen.setLive (listening);
         listen.setDot (listening ? colours::live : colours::muted);
-        listen.setButtonText (listening ? (listenText.isNotEmpty() ? listenText : juce::String ("Listening")) : juce::String ("Listen"));
         listen.setTooltip (listening ? listenText + ". Click to stop."
                                      : juce::String ("Listen to the live input (someone speaking) and match its room as it plays."));
         resized();
@@ -147,7 +167,8 @@ void HeaderBar::resized()
     auto r = getLocalBounds().reduced (2 * spacing, 0);
     const auto centred = [&] (juce::Rectangle<int> b) { return b.withSizeKeepingCentre (b.getWidth(), controlHeight); };
 
-    wordmark = r.removeFromLeft (118);
+    const auto brandW = juce::jmax (textWidth (font (21.0f, Weight::bold), "RoomMatch"), textWidth (labelFont (9.5f), "NEURAL FDN REVERB"));
+    wordmark = r.removeFromLeft (40 + juce::roundToInt (std::ceil (brandW)) + 2);
     r.removeFromLeft (2 * spacing);
     tabs.setBounds (r.removeFromLeft (juce::roundToInt (tabs.getIdealWidth())));
     r.removeFromLeft (2 * spacing);
@@ -155,15 +176,35 @@ void HeaderBar::resized()
     r.removeFromLeft (2 * spacing);
 
     // From the right: Learn, the meter, Listen, Audition, Monitor. Listen takes what is left while it shows its text.
-    const auto labelW = [] (const juce::String& s) { return juce::roundToInt (textWidth (font (13.0f), s)) + spacing; };
+    const auto labelW = [] (const juce::String& s) { return juce::roundToInt (textWidth (labelFont (11.5f), s.toUpperCase())) + spacing + 2; };
     learn.setBounds (centred (r.removeFromRight (juce::roundToInt (learn.getIdealWidth()))));
-    r.removeFromRight (spacing + 4);
-    meter.setBounds (centred (r.removeFromRight (124)));
+    r.removeFromRight (spacing + 6);
+    meter.setBounds (centred (r.removeFromRight (136)));
     r.removeFromRight (2 * spacing);
 
     const auto monitorW = labelW (hearLabel) + juce::roundToInt (monitor.getIdealWidth());
     const auto auditionW = labelW (playLabel) + juce::roundToInt (audition.getIdealWidth());
     const auto spare = r.getWidth() - monitorW - auditionW - 4 * spacing;
+
+    // While listening the key shows as much of the text as fits: all of it, then "Listening 0:12", then the clock alone
+    // (the red light already says it is listening). The tooltip always has the whole text.
+    if (! listening)
+    {
+        listen.setButtonText ("Listen");
+    }
+    else
+    {
+        const auto full = listenText.isNotEmpty() ? listenText : juce::String ("Listening");
+        const auto shorter = full.upToFirstOccurrenceOf (",", false, false);
+        const auto clockOnly = shorter.fromFirstOccurrenceOf ("Listening ", false, false).trim();
+        const auto fits = [&] (const juce::String& text)
+        {
+            listen.setButtonText (text);
+            return listen.getIdealWidth() <= static_cast<float> (juce::jmax (92, spare));
+        };
+        if (! fits (full) && ! fits (shorter))
+            listen.setButtonText (clockOnly.isNotEmpty() ? clockOnly : shorter);
+    }
     const auto listenW = juce::jlimit (juce::jmin (92, spare), juce::jmax (92, spare), juce::roundToInt (listen.getIdealWidth()));
     listen.setBounds (centred (r.removeFromRight (listenW)));
     r.removeFromRight (2 * spacing);
@@ -179,22 +220,31 @@ void HeaderBar::resized()
 
 void HeaderBar::paint (juce::Graphics& g)
 {
-    g.fillAll (colours::headerBar);
-    g.setColour (colours::grid.brighter (0.1f));
-    g.fillRect (getLocalBounds().removeFromBottom (1));
+    const auto b = getLocalBounds().toFloat();
+    g.setGradientFill (juce::ColourGradient (lift (colours::headerBar, 0.03f), 0.0f, 0.0f, colours::headerBar.darker (0.2f), 0.0f, b.getBottom(), false));
+    g.fillRect (b);
+    g.setColour (juce::Colours::white.withAlpha (0.06f));
+    g.fillRect (b.withHeight (1.0f));
+    g.setColour (juce::Colours::black.withAlpha (0.8f));
+    g.fillRect (b.withTop (b.getBottom() - 1.0f));
 
-    // The wordmark: "Room" in ink, "Match" in the accent of the current source.
+    // The brand: the mark (eight delay lines, cross-coupled), the name, and what it is.
+    auto brand = wordmark.toFloat();
+    paintLogo (g, brand.removeFromLeft (30.0f).withSizeKeepingCentre (30.0f, 30.0f), accent);
+    brand.removeFromLeft (10.0f);
     const auto f = font (21.0f, Weight::bold);
     const auto roomW = textWidth (f, "Room");
+    const auto nameRow = brand.withHeight (24.0f).withCentre ({ brand.getCentreX(), brand.getCentreY() - 6.0f });
     g.setFont (f);
     g.setColour (colours::ink);
-    g.drawText ("Room", wordmark.toFloat().withWidth (roomW + 1.0f), juce::Justification::centredLeft);
+    g.drawText ("Room", nameRow.withWidth (roomW + 1.0f), juce::Justification::centredLeft);
     g.setColour (accent);
-    g.drawText ("Match", wordmark.toFloat().withTrimmedLeft (roomW), juce::Justification::centredLeft);
-
+    g.drawText ("Match", nameRow.withTrimmedLeft (roomW), juce::Justification::centredLeft);
     g.setColour (colours::muted);
-    g.setFont (font (13.0f));
-    g.drawText (hearLabel, monitorLabel, juce::Justification::centredLeft);
-    g.drawText (playLabel, auditionLabel, juce::Justification::centredLeft);
+    g.setFont (labelFont (9.5f));
+    g.drawText ("NEURAL FDN REVERB", nameRow.translated (1.0f, 19.0f).withHeight (12.0f), juce::Justification::centredLeft);
+
+    paintSectionTitle (g, hearLabel.toUpperCase(), monitorLabel.toFloat(), colours::muted, false);
+    paintSectionTitle (g, playLabel.toUpperCase(), auditionLabel.toFloat(), colours::muted, false);
 }
 } // namespace roommatch::ui

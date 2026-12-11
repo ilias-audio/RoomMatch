@@ -9,10 +9,11 @@
 
 namespace roommatch::ui
 {
-/** The Room page's left card: the loaded file (its name, its envelope with the windows the network heard), the Match
+/** The Match page's left card: the loaded file (its name, its envelope with the windows the network heard), the Match
     as switch (impulse response or reverberant speech), "Match a file...", the Examples menu, the Fine-tune switch
     (impulse responses with a fine-tuned set only), the question when a file looked like the other kind, what was done
-    and how long it took, the colour key and the notices. Message thread only. */
+    and how long it took, and the notices. The file, its envelope and its length sit on a small display. Message
+    thread only. */
 class RoomCard final : public juce::Component
 {
 public:
@@ -41,7 +42,7 @@ private:
     SegmentedControl matchAs { { "Impulse response", "Reverberant speech" } };
     PillButton questionButton { "Match as speech", PillButton::Style::secondary };
     juce::TextLayout questionText;
-    juce::Rectangle<int> titleArea, fileArea, envelopeArea, infoArea, matchAsLabelArea, questionArea, noteArea, legendArea,
+    juce::Rectangle<int> titleArea, screenArea, fileArea, envelopeArea, infoArea, matchAsLabelArea, questionArea, noteArea,
         noticesArea;
 };
 } // namespace roommatch::ui

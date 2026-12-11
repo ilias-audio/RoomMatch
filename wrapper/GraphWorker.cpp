@@ -59,7 +59,7 @@ GraphWorker::Result GraphWorker::compute (const fdnb::Params& params, std::share
     Result r;
     r.serial = serial;
     const auto analysed = reference != nullptr ? ui::analyseReference (*reference, kIsoScale) : nullptr;
-    ui::fillGraphs (r.graphs, analysed.get(), render (params, reference.get(), r.graphs), kIsoScale);
+    ui::fillGraphs (r.graphs, analysed.get(), render (params, reference.get(), r.graphs), kIsoScale, params);
     r.milliseconds = juce::Time::getMillisecondCounterHiRes() - start;
     return r;
 }
@@ -86,7 +86,8 @@ void GraphWorker::run()
         }
         Result result;
         result.serial = job->serial;
-        ui::fillGraphs (result.graphs, referenceAnalysis.get(), render (job->params, job->reference.get(), result.graphs), kIsoScale);
+        ui::fillGraphs (result.graphs, referenceAnalysis.get(), render (job->params, job->reference.get(), result.graphs), kIsoScale,
+                        job->params);
         result.milliseconds = juce::Time::getMillisecondCounterHiRes() - start;
         {
             const std::scoped_lock hold (lock);

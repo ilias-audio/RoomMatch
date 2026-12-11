@@ -10,8 +10,9 @@
 
 namespace roommatch::ui
 {
-/** The output peak meter: a short bar over -60..0 dBFS and the peak in dB. Repaints only when the drawn level moves
-    (half-dB steps). */
+/** The output peak meter: a row of lights over -60..0 dBFS (green, amber above -12 dB, red above -3 dB) with
+    meter ballistics (the bar falls at 24 dB/s) and a peak light held for 1.5 s, and the held peak in dB. Fed at the
+    editor's 30 Hz; repaints only when a light or the reading changes. */
 class PeakMeter final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -20,11 +21,15 @@ public:
     void paint (juce::Graphics&) override;
 
 private:
-    float shownDb = -1000.0f;
+    static constexpr int segments = 24;
+    float barDb = -60.0f, holdDb = -60.0f;
+    double lastMs = 0.0, holdMs = 0.0;
+    int shownLit = -1, shownHold = -1, shownText = 1000;
 };
 
-/** The header, one row: the wordmark, the page tabs, Reset to match, Monitor (what you hear), Audition (what feeds
-    the reverb), the Listen button, the output meter and the Learn button. Message thread only. */
+/** The header, one row: the brand (the mark and the name), the page tabs, Reset to match, Monitor (what you hear),
+    Audition (what feeds the reverb), the Listen button (its light breathes while listening), the output meter and the
+    Learn button. Message thread only. */
 class HeaderBar final : public juce::Component
 {
 public:
@@ -43,7 +48,7 @@ public:
     void resized() override;
 
 private:
-    SegmentedControl tabs { { "Room", "Engine", "Analysis" }, SegmentedControl::Style::tabs };
+    SegmentedControl tabs { { "Match", "Tune", "Engine" }, SegmentedControl::Style::tabs };
     SegmentedControl monitor { { "Reference", "Match", "Dry" } };
     SegmentedControl audition { { "Input", "Voice", "Drums", "Clicks" } };
     PillButton reset { "Reset to match", PillButton::Style::secondary };
